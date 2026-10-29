@@ -232,3 +232,20 @@ test('isAllowedLogoUrl holds logo fetches to https Entra CDN hosts', () => {
     assert.equal(isAllowedLogoUrl(url), ok, url);
   }
 });
+
+test('searchGroups searches /groups by display name or mail as an advanced query', async () => {
+  const client = stubClient();
+  const calls = [];
+  client.gfetch = async (path, opts) => {
+    calls.push({ path, opts });
+    return { value: [{ id: 'g1', displayName: 'Sales' }] };
+  };
+
+  const hits = await client.searchGroups('sales');
+
+  assert.equal(hits.length, 1);
+  assert.match(calls[0].path, /^\/groups\?\$search=/);
+  assert.ok(calls[0].path.includes(encodeURIComponent('"displayName:sales" OR "mail:sales"')), 'both clauses');
+  assert.match(calls[0].path, /groupTypes/, 'selects the fields the UI classifies groups by');
+  assert.equal(calls[0].opts?.advanced, true, 'needs ConsistencyLevel: eventual');
+});

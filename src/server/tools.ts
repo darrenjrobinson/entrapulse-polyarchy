@@ -51,6 +51,13 @@ function userLines(users: any[]) {
     .join('\n');
 }
 
+function groupLines(groups: any[]) {
+  return groups
+    .map(reportGroup)
+    .map(g => `- ${g.displayName} — ${g.type}, ${g.membership} — ${g.id}`)
+    .join('\n');
+}
+
 /** Delta rendered for the text block: full ids/labels, trimmed node payloads. */
 function deltaText(delta: Delta) {
   const nodes = delta.nodes.map((n) => {
@@ -223,13 +230,25 @@ export function registerTools(
     server,
     'polyarchy-search',
     {
-      title: 'Search people',
-      description: 'Search Entra ID users by name or UPN (top 15 matches with core attributes).',
-      inputSchema: z.object({ term: z.string().min(2) }),
+      title: 'Search people or groups',
+      description:
+        'Search Entra ID by name: users by display name or UPN (default), or groups by display name ' +
+        'or mail with scope "groups". Top 15 matches with core attributes.',
+      inputSchema: z.object({
+        term: z.string().min(2),
+        scope: z.enum(['users', 'groups']).optional().describe('What to search; defaults to users')
+      }),
       _meta: uiMeta(['model', 'app'], false)
     },
-    async ({ term }: { term: string }) => {
+    async ({ term, scope }: { term: string; scope?: 'users' | 'groups' }) => {
       try {
+        if (scope === 'groups') {
+          const groups = await graph.searchGroups(term);
+          const text = groups.length
+            ? `${groups.length} group match(es) for "${term}":\n${groupLines(groups)}`
+            : `No groups matched "${term}".`;
+          return ok(text, { groups });
+        }
         const users = await graph.searchUsers(term);
         const text = users.length
           ? `${users.length} match(es) for "${term}":\n${userLines(users)}`
