@@ -43,85 +43,130 @@ function iconContrast(fill) {
   return d3.hcl(fill).l > 60 ? '#132036' : isLightTheme() ? '#f2f6fc' : '#dce3ee';
 }
 
+const TWEEN_MS = 400;
+
+/** Which visual goes inside the circle; a change of variant rebuilds the glyph. */
+function glyphVariant(d) {
+  if (d.type === 'servicePrincipal' && d.photoUrl) return 'logo';
+  if ((d.type === 'user' || d.type === 'group') && d.photoUrl) return 'photo';
+  if (d.type === 'user' && d.hop <= 1 && d.hop !== Infinity) return 'initials';
+  return 'icon';
+}
+
+/** Build the glyph at the type's base radius; drawNode scales it for the focus. */
+function buildGlyph(glyph, d, r, fill, variant) {
+  if (variant === 'logo') {
+    // App logos are square marks, often on transparency: a light disc keeps
+    // them legible in either theme, and an inset unclipped square (meet,
+    // not slice) keeps their corners.
+    glyph.append('circle')
+      .attr('class', 'logo-plate')
+      .attr('r', r - 1.5)
+      .attr('fill', '#ffffff');
+    const s = r * 1.3;
+    glyph.append('image')
+      .attr('href', d.photoUrl)
+      .attr('x', -s / 2)
+      .attr('y', -s / 2)
+      .attr('width', s)
+      .attr('height', s)
+      .attr('preserveAspectRatio', 'xMidYMid meet');
+  } else if (variant === 'photo') {
+    glyph.append('image')
+      .attr('href', d.photoUrl)
+      .attr('x', -r)
+      .attr('y', -r)
+      .attr('width', r * 2)
+      .attr('height', r * 2)
+      .attr('clip-path', 'url(#avatar-clip)')
+      .attr('preserveAspectRatio', 'xMidYMid slice');
+  } else if (variant === 'initials') {
+    // near nodes without photos get initials; farther ones get the icon
+    glyph.append('text')
+      .attr('class', 'node-initials')
+      .attr('text-anchor', 'middle')
+      .attr('dy', '0.35em')
+      .attr('fill', iconContrast(fill))
+      .attr('font-size', r * 0.75)
+      .attr('font-weight', 600)
+      .text(initials(d.label));
+  } else {
+    const s = r * 1.15;
+    glyph.append('use')
+      .attr('href', `#icon-${d.type}`)
+      .attr('x', -s / 2)
+      .attr('y', -s / 2)
+      .attr('width', s)
+      .attr('height', s)
+      .attr('fill', iconContrast(fill));
+  }
+}
+
 /**
  * Render/update node visuals inside each node <g>. Called on every store
- * change; rebuilds the glyph so hop recolors and photo arrivals apply.
+ * change. Children persist across renders and tween to their new state, so a
+ * context flip recolours and resizes smoothly instead of snapping. Only the
+ * glyph is rebuilt, and only when its variant changes (a photo arrives, a hop
+ * crosses the initials threshold).
  */
 export function drawNode(selection, { focusId, maxHop }) {
   selection.each(function (d) {
     const g = d3.select(this);
     const isFocus = d.id === focusId;
+    const r0 = NODE_RADIUS[d.type] ?? 16;
     const r = radiusOf(d, isFocus);
     const fill = nodeFill(d, maxHop);
+    const first = g.select('circle.body').empty();
 
-    g.selectAll('*').remove();
+    // focus ring: always present, faded in or out
+    g.selectAll('circle.focus-ring')
+      .data([d])
+      .join((enter) =>
+        enter
+          .append('circle')
+          .attr('class', 'focus-ring')
+          .attr('fill', 'none')
+          .attr('stroke', '#4f8ef7')
+          .attr('stroke-width', 2)
+          .attr('stroke-dasharray', '3 3')
+          .attr('opacity', 0)
+      )
+      .transition('ring')
+      .duration(TWEEN_MS)
+      .attr('r', r + 5)
+      .attr('opacity', isFocus ? 1 : 0);
 
-    // focus ring
-    if (isFocus) {
-      g.append('circle')
-        .attr('class', 'focus-ring')
-        .attr('r', r + 5)
-        .attr('fill', 'none')
-        .attr('stroke', '#4f8ef7')
-        .attr('stroke-width', 2)
-        .attr('stroke-dasharray', '3 3');
-    }
-
-    g.append('circle')
+    // body: radius and fill tween (d3 interpolates colour strings natively)
+    const body = g
+      .selectAll('circle.body')
+      .data([d])
+      .join((enter) =>
+        enter.append('circle').attr('class', 'body').attr('r', r).attr('fill', fill).attr('stroke-width', 1.5)
+      );
+    (first ? body : body.transition('body').duration(TWEEN_MS))
       .attr('r', r)
       .attr('fill', fill)
-      .attr('stroke', d.id === focusId ? '#4f8ef7' : nodeStroke())
-      .attr('stroke-width', 1.5);
+      .attr('stroke', isFocus ? '#4f8ef7' : nodeStroke());
 
-    if (d.type === 'servicePrincipal' && d.photoUrl) {
-      // App logos are square marks, often on transparency: a light disc keeps
-      // them legible in either theme, and an inset unclipped square (meet,
-      // not slice) keeps their corners.
-      g.append('circle')
-        .attr('class', 'logo-plate')
-        .attr('r', r - 1.5)
-        .attr('fill', '#ffffff');
-      const s = r * 1.3;
-      g.append('image')
-        .attr('href', d.photoUrl)
-        .attr('x', -s / 2)
-        .attr('y', -s / 2)
-        .attr('width', s)
-        .attr('height', s)
-        .attr('preserveAspectRatio', 'xMidYMid meet');
-    } else if ((d.type === 'user' || d.type === 'group') && d.photoUrl) {
-      g.append('image')
-        .attr('href', d.photoUrl)
-        .attr('x', -r)
-        .attr('y', -r)
-        .attr('width', r * 2)
-        .attr('height', r * 2)
-        .attr('clip-path', 'url(#avatar-clip)')
-        .attr('preserveAspectRatio', 'xMidYMid slice');
-    } else if (d.type === 'user' && d.hop <= 1 && d.hop !== Infinity) {
-      // near nodes without photos get initials; farther ones get the icon
-      g.append('text')
-        .attr('class', 'node-initials')
-        .attr('text-anchor', 'middle')
-        .attr('dy', '0.35em')
-        .attr('fill', iconContrast(fill))
-        .attr('font-size', r * 0.75)
-        .attr('font-weight', 600)
-        .text(initials(d.label));
+    // glyph: built once per variant at the base radius, scaled with the body
+    const variant = glyphVariant(d);
+    let glyph = g.select('g.glyph');
+    if (glyph.empty() || glyph.attr('data-glyph') !== variant) {
+      glyph.remove();
+      glyph = g.insert('g', 'text.node-label').attr('class', 'glyph').attr('data-glyph', variant);
+      buildGlyph(glyph, d, r0, fill, variant);
     } else {
-      const s = r * 1.15;
-      g.append('use')
-        .attr('href', `#icon-${d.type}`)
-        .attr('x', -s / 2)
-        .attr('y', -s / 2)
-        .attr('width', s)
-        .attr('height', s)
+      glyph
+        .selectAll('text.node-initials, use')
+        .transition('tint')
+        .duration(TWEEN_MS)
         .attr('fill', iconContrast(fill));
     }
+    (first ? glyph : glyph.transition('scale').duration(TWEEN_MS)).attr('transform', `scale(${r / r0})`);
 
-    g.append('text')
-      .attr('class', 'node-label')
-      .attr('text-anchor', 'middle')
+    g.selectAll('text.node-label')
+      .data([d])
+      .join((enter) => enter.append('text').attr('class', 'node-label').attr('text-anchor', 'middle'))
       .attr('y', r + 13)
       .text(d.label.length > 24 ? d.label.slice(0, 23) + '…' : d.label);
   });
