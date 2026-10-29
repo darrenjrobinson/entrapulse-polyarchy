@@ -30,6 +30,10 @@ const DBLCLICK_MS = 450;
 const FADE_IN_MS = 300;
 const FADE_OUT_MS = 200;
 let currentFilters = { edgeKinds: new Set(), nodeTypes: new Set() }; // sets = hidden
+let hoverId = null;
+let dragging = false;
+
+const idOf = (endpoint) => (typeof endpoint === 'object' ? endpoint.id : endpoint);
 
 export function initCanvas(container, callbacks = {}) {
   handlers = callbacks;
@@ -181,6 +185,7 @@ function dragBehavior() {
     .on('drag', (event, d) => {
       if (!heated) {
         heated = true;
+        dragging = true;
         if (!event.active) simulation.alphaTarget(0.3).restart();
       }
       d.fx = event.x;
@@ -189,6 +194,7 @@ function dragBehavior() {
     })
     .on('end', (event, d) => {
       if (heated && !event.active) simulation.alphaTarget(0);
+      dragging = false;
       if (d === lastFocusNode) return; // the focus stays pinned as the ring centre
       d.fx = null;
       d.fy = null;
@@ -198,6 +204,22 @@ function dragBehavior() {
 export function setFilters(filters) {
   currentFilters = filters;
   applyFilters();
+}
+
+/**
+ * Hover spotlight: everything outside the hovered node's neighbourhood dims.
+ * A class separate from the legend's .dim, so the two compose.
+ */
+function applyHover() {
+  const keep = hoverId ? new Set([hoverId, ...(handlers.neighbors?.(hoverId) ?? [])]) : null;
+  nodeLayer
+    .selectAll('g.node')
+    .classed('hover', (d) => d.id === hoverId)
+    .classed('dim-hover', (d) => keep !== null && !keep.has(d.id));
+  edgeLayer
+    .selectAll('line')
+    .classed('dim-hover', (d) => keep !== null && idOf(d.source) !== hoverId && idOf(d.target) !== hoverId);
+  if (hoverId) nodeLayer.selectAll('g.node').filter((d) => d.id === hoverId).raise();
 }
 
 function applyFilters() {
@@ -262,6 +284,15 @@ export function render(snapshot) {
           }
         });
         g.on('dblclick', (event) => event.stopPropagation());
+        g.on('mouseenter', (event, d) => {
+          if (dragging) return; // the pointer crosses other nodes mid-drag
+          hoverId = d.id;
+          applyHover();
+        });
+        g.on('mouseleave', () => {
+          hoverId = null;
+          applyHover();
+        });
         g.on('keydown', (event, d) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault(); // Space must not scroll the host page
@@ -281,6 +312,12 @@ export function render(snapshot) {
     // on the merged selection so it tracks label changes
     .attr('aria-label', (d) => `${d.type}: ${d.label}`)
     .call(drawNode, { focusId, maxHop });
+
+  // the focus and the selection sit on top so their labels are never covered
+  nodeLayer
+    .selectAll('g.node')
+    .filter((d) => d.id === focusId || d.id === snapshot.selectedId)
+    .raise();
 
   // Reheat only on structural change or a context flip — selection/photo/theme
   // re-renders must leave positions alone or a double-click's first click
@@ -302,6 +339,8 @@ export function render(snapshot) {
   }
 
   applyFilters();
+  if (hoverId && !nodes.some((n) => n.id === hoverId)) hoverId = null; // hovered node left the canvas
+  applyHover();
 }
 
 /** Smoothly pan/zoom so the given node is centered (context flip). */

@@ -264,8 +264,9 @@ button.ghost:hover { background: #4f8ef71a; }
 .node.focus text, .node.selected text { fill: var(--text); font-weight: 600; }
 
 .edge { stroke-opacity: 0.55; }
-.edge.dim { stroke-opacity: 0.08; }
-.node.dim { opacity: 0.15; }
+.edge.dim, .edge.dim-hover { stroke-opacity: 0.08; }
+.node.dim, .node.dim-hover { opacity: 0.15; }
+.node.hover text { fill: var(--text); }
 
 /* ---------- Welcome ---------- */
 
