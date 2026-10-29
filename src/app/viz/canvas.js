@@ -93,6 +93,39 @@ function computeRings(nodes) {
   outerRing = prev + RING_BASE;
 }
 
+/**
+ * Give never-positioned nodes a starting spot next to a positioned neighbour
+ * (or the focus), instead of d3's default spiral around the global origin —
+ * expansions bloom out of the node they came from, and a node can never
+ * render without coordinates even if the simulation is frozen.
+ * Ported from graph-atlas-mcp app-ui/atlas-app/viz/canvas.ts; pure, so it is
+ * unit-tested without a DOM in tests/viz-place.test.mjs.
+ */
+export function placeNewNodes(nodes, edges, focusId) {
+  const positioned = new Map();
+  for (const n of nodes) {
+    if (Number.isFinite(n.x) && Number.isFinite(n.y)) positioned.set(n.id, n);
+  }
+  const idOf = (e) => (typeof e === 'object' ? e.id : e);
+  const focus = focusId ? positioned.get(focusId) : undefined;
+  for (const n of nodes) {
+    if (positioned.has(n.id)) continue;
+    let anchor = focus;
+    for (const e of edges) {
+      const src = idOf(e.source);
+      const tgt = idOf(e.target);
+      if (src === n.id && positioned.has(tgt)) anchor = positioned.get(tgt);
+      else if (tgt === n.id && positioned.has(src)) anchor = positioned.get(src);
+      if (anchor && anchor !== focus) break;
+    }
+    const angle = Math.random() * 2 * Math.PI;
+    const radius = 40 + Math.random() * 50;
+    n.x = (anchor?.x ?? 0) + Math.cos(angle) * radius;
+    n.y = (anchor?.y ?? 0) + Math.sin(angle) * radius;
+    positioned.set(n.id, n);
+  }
+}
+
 function moveRingCenter(x, y) {
   ringCenter = { x, y };
   simulation.force('radial').x(x).y(y);
@@ -247,11 +280,13 @@ export function render(snapshot) {
     lastNodeCount = nodes.length;
     lastEdgeCount = edges.length;
     if (focusId !== lastFocusId) retarget(nodes, focusId);
+    placeNewNodes(nodes, edges, focusId);
     computeRings(nodes);
     simulation.nodes(nodes);
     simulation.force('link').links(edges);
     simulation.force('radial').radius(ringRadius); // re-read every node's fresh hop
     simulation.alpha(0.5).restart();
+    tick(); // position everything immediately — never render a frame without transforms
   }
 
   applyFilters();
