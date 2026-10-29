@@ -36,6 +36,19 @@ export function installDefs(svg) {
     .attr('cx', 0.5)
     .attr('cy', 0.5)
     .attr('r', 0.5);
+
+  // soft halo behind the focus ring
+  const glow = defs
+    .append('filter')
+    .attr('id', 'glow')
+    .attr('x', '-50%')
+    .attr('y', '-50%')
+    .attr('width', '200%')
+    .attr('height', '200%');
+  glow.append('feGaussianBlur').attr('in', 'SourceGraphic').attr('stdDeviation', 3).attr('result', 'blur');
+  const merge = glow.append('feMerge');
+  merge.append('feMergeNode').attr('in', 'blur');
+  merge.append('feMergeNode').attr('in', 'SourceGraphic');
 }
 
 function iconContrast(fill) {
@@ -131,6 +144,7 @@ export function drawNode(selection, { focusId, maxHop }) {
           .attr('stroke-dasharray', '3 3')
           .attr('opacity', 0)
       )
+      .attr('filter', isFocus ? 'url(#glow)' : null) // blur only the live ring: a filter costs per node
       .transition('ring')
       .duration(TWEEN_MS)
       .attr('r', r + 5)

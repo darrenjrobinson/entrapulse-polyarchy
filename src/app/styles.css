@@ -391,6 +391,7 @@ button.ghost:hover { background: #4f8ef71a; }
   margin-top: 10px;
 }
 .panel-attrs dd { margin: 2px 0 0; font-size: 0.9rem; word-wrap: break-word; }
+.panel-attrs dd.mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; font-size: 0.8rem; }
 
 .panel-link { color: var(--accent); cursor: pointer; }
 .panel-link:hover { text-decoration: underline; }

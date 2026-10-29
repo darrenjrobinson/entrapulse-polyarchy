@@ -1,4 +1,4 @@
-import { initials } from '../store/model.js';
+import { initials, groupKindLabel, isDynamicGroup } from '../store/model.js';
 import { NODE_TYPE_LABELS } from '../viz/colors.js';
 
 const ATTR_ROWS = [
@@ -133,6 +133,27 @@ export function showPanel(node, { isFocus }) {
       dt.textContent = label;
       const dd = document.createElement('dd');
       dd.textContent = val;
+      dl.append(dt, dd);
+    }
+    contentEl.appendChild(dl);
+  } else if (node.type === 'group') {
+    // group kind and membership rule arrive with the node; the canvas dashes
+    // dynamic groups' edges and the panel says why
+    const dl = document.createElement('dl');
+    dl.className = 'panel-attrs';
+    const rows = [
+      ['Kind', groupKindLabel(node.data)],
+      ['Membership', node.data.groupTypes ? (isDynamicGroup(node.data) ? 'Dynamic' : 'Assigned') : null],
+      ['Rule', node.data.membershipRule],
+      ['Description', node.data.description]
+    ];
+    for (const [label, val] of rows) {
+      if (!val) continue;
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = val;
+      if (label === 'Rule') dd.className = 'mono';
       dl.append(dt, dd);
     }
     contentEl.appendChild(dl);
