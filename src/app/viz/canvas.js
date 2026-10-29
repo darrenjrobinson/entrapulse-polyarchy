@@ -1,6 +1,7 @@
 import * as d3 from 'd3';
-import { edgeColor } from './colors.js';
+import { edgeColor, EDGE_LABELS } from './colors.js';
 import { installDefs, drawNode, radiusOf } from './nodes.js';
+import { isDynamicGroup } from '../store/model.js';
 
 const LINK_DISTANCE = {
   reportsTo: 90,
@@ -272,6 +273,27 @@ function applyHover() {
   if (hoverId) nodeLayer.selectAll('g.node').filter((d) => d.id === hoverId).raise();
 }
 
+/**
+ * Edge decorations that need both endpoints as node objects. d3 resolves
+ * source/target from ids only once the link force has seen the edges, so this
+ * runs at the end of render, after links(), never in the join.
+ */
+function styleEdges() {
+  edgeLayer
+    .selectAll('line')
+    .filter((d) => typeof d.source === 'object' && typeof d.target === 'object')
+    .attr('stroke-dasharray', (d) =>
+      d.kind === 'memberOf' && isDynamicGroup(d.target.data) ? '5 4' : null
+    )
+    .each(function (d) {
+      d3.select(this)
+        .selectAll('title')
+        .data([d])
+        .join('title')
+        .text(`${d.source.label} · ${EDGE_LABELS[d.kind] ?? d.kind} · ${d.target.label}`);
+    });
+}
+
 function applyFilters() {
   const { edgeKinds, nodeTypes } = currentFilters;
   nodeLayer.selectAll('g.node').classed('dim', (d) => nodeTypes.has(d.type));
@@ -389,6 +411,7 @@ export function render(snapshot) {
     fitPending = true;
   }
 
+  styleEdges();
   applyFilters();
   if (hoverId && !nodes.some((n) => n.id === hoverId)) hoverId = null; // hovered node left the canvas
   applyHover();

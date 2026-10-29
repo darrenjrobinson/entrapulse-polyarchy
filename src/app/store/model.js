@@ -75,6 +75,21 @@ export function hasAttrValue(value) {
   return value !== undefined && value !== null && value !== '';
 }
 
+/** Group kind — the same four-way rule the server's report uses; null when unknown. */
+export function groupKindLabel(data = {}) {
+  const types = data.groupTypes ?? [];
+  if (types.includes('Unified')) return 'Microsoft 365';
+  if (data.securityEnabled && data.mailEnabled) return 'Mail-enabled security';
+  if (data.securityEnabled) return 'Security';
+  if (data.mailEnabled) return 'Distribution list';
+  return null;
+}
+
+/** Dynamic-membership groups are rule-driven; the canvas dashes their edges. */
+export function isDynamicGroup(data = {}) {
+  return (data.groupTypes ?? []).includes('DynamicMembership');
+}
+
 export function edge(sourceId, kind, targetId) {
   return {
     id: `${sourceId}|${kind}|${targetId}`,
