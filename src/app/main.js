@@ -224,7 +224,7 @@ function resetCanvas() {
 function redistributeNow() {
   const n = redistribute();
   if (!n) return;
-  centerOn(store.getFocusId(), store.snapshot());
+  // no centerOn here: the canvas frames the new layout itself once it settles
   setStatus(`Redistributed ${n} nodes`);
 }
 

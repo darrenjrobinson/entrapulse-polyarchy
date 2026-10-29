@@ -34,6 +34,7 @@ const LABEL_MIN_SCALE = 0.6; // below this zoom only the focus and selection kee
 const FIT_PADDING = 40;
 const FIT_MAX_SCALE = 1.5; // a tiny graph is not blown up past this
 let fitPending = false; // a structural change happened; fit once the layout settles
+let fitAlways = false; // set by redistribute(): frame the new layout even when it already fits
 let currentFilters = { edgeKinds: new Set(), nodeTypes: new Set() }; // sets = hidden
 let hoverId = null;
 let dragging = false;
@@ -78,10 +79,13 @@ export function initCanvas(container, callbacks = {}) {
     .on('tick', tick)
     .on('end', () => {
       // auto-fit after an expansion only when the graph no longer fits; a small
-      // graph keeps the zoom the user (or the open glide) chose
+      // graph keeps the zoom the user (or the open glide) chose. Redistribute
+      // always frames its result.
       if (!fitPending) return;
       fitPending = false;
-      if (overflows()) fitToView();
+      const always = fitAlways;
+      fitAlways = false;
+      if (always || overflows()) fitToView();
     });
 }
 
@@ -427,13 +431,22 @@ export function redistribute() {
   const nodes = simulation.nodes();
   const placed = radialSeed(nodes, simulation.force('link').links());
   if (!placed) return 0;
-  // release every drag pin and relax from the clean start
+  // release every drag pin and relax from the clean start; the focus stays
+  // pinned as the ring centre, which radialSeed laid everything around
   for (const n of nodes) {
-    n.fx = null;
-    n.fy = null;
     n.vx = 0;
     n.vy = 0;
+    if (n === lastFocusNode) continue;
+    n.fx = null;
+    n.fy = null;
   }
+  if (lastFocusNode) {
+    lastFocusNode.fx = lastFocusNode.x;
+    lastFocusNode.fy = lastFocusNode.y;
+    moveRingCenter(lastFocusNode.x, lastFocusNode.y);
+  }
+  fitPending = true;
+  fitAlways = true; // frame the re-laid graph once it settles
   simulation.alpha(0.6).restart();
   return placed;
 }
