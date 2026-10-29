@@ -241,7 +241,8 @@ button.ghost {
   cursor: pointer;
 }
 
-button.ghost:hover { background: #4f8ef71a; }
+button.ghost:hover:not(:disabled) { background: #4f8ef71a; }
+button.ghost:disabled { opacity: 0.35; cursor: default; }
 
 /* ---------- Stage / canvas ---------- */
 

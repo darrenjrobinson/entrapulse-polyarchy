@@ -417,6 +417,85 @@ export function render(snapshot) {
   applyHover();
 }
 
+/**
+ * Redistribute: re-seed every node onto a radial tidy tree around the focus,
+ * then let the forces relax from that clean start. Once several intersections
+ * are loaded the layout tangles, and a plain reheat mostly reproduces the
+ * tangle. Returns the number of nodes placed (0 when there is no focus).
+ */
+export function redistribute() {
+  const nodes = simulation.nodes();
+  const placed = radialSeed(nodes, simulation.force('link').links());
+  if (!placed) return 0;
+  // release every drag pin and relax from the clean start
+  for (const n of nodes) {
+    n.fx = null;
+    n.fy = null;
+    n.vx = 0;
+    n.vy = 0;
+  }
+  simulation.alpha(0.6).restart();
+  return placed;
+}
+
+/**
+ * The pure part of Redistribute: place every node on a radial tidy tree around
+ * the focus (hop 0) using the store's BFS hops, with unreachable nodes on an
+ * outer ring. Mutates x/y only. Returns the number of nodes placed, or 0 when
+ * there is no focus. Unit-tested without a DOM in tests/viz-redistribute.test.mjs.
+ */
+export function radialSeed(nodes, edges) {
+  const focus = nodes.find((n) => n.hop === 0);
+  if (!focus) return 0;
+
+  // 1. spanning tree from the store's BFS hops: a node's parent is the first
+  //    neighbour one hop nearer the focus; other edges stay as cross-links
+  const children = new Map();
+  const inTree = new Set([focus.id]);
+  const adopt = (parent, child) => {
+    if (inTree.has(child.id) || child.hop !== parent.hop + 1) return;
+    inTree.add(child.id);
+    (children.get(parent.id) ?? children.set(parent.id, []).get(parent.id)).push(child);
+  };
+  for (const e of edges) {
+    if (typeof e.source !== 'object' || typeof e.target !== 'object') continue;
+    adopt(e.source, e.target);
+    adopt(e.target, e.source);
+  }
+  const root = d3.hierarchy(focus, (n) => children.get(n.id));
+  const maxHop = root.height;
+
+  // 2. ring radius: RING_BASE per hop, grown until the busiest ring fits its nodes
+  const span = new Map();
+  root.each((h) => span.set(h.depth, (span.get(h.depth) ?? 0) + 2 * radiusOf(h.data, h.depth === 0) + RING_GAP));
+  let R = RING_BASE * maxHop;
+  for (const [depth, s] of span) {
+    if (depth > 0) R = Math.max(R, (s / (2 * Math.PI)) * (maxHop / depth));
+  }
+
+  // 3. radial tidy tree, polar -> cartesian around wherever the focus sits now
+  d3.tree()
+    .size([2 * Math.PI, R])
+    .separation((a, b) => (a.parent === b.parent ? 1 : 2) / a.depth)(root);
+  const cx = Number.isFinite(focus.x) ? focus.x : 0;
+  const cy = Number.isFinite(focus.y) ? focus.y : 0;
+  root.each((h) => {
+    const angle = h.x - Math.PI / 2;
+    h.data.x = cx + Math.cos(angle) * h.y;
+    h.data.y = cy + Math.sin(angle) * h.y;
+  });
+
+  // 4. unreachable nodes: evenly spaced on one ring outside the tree
+  const loose = nodes.filter((n) => !inTree.has(n.id));
+  loose.forEach((n, i) => {
+    const angle = (i / loose.length) * 2 * Math.PI - Math.PI / 2;
+    n.x = cx + Math.cos(angle) * (R + RING_BASE);
+    n.y = cy + Math.sin(angle) * (R + RING_BASE);
+  });
+
+  return nodes.length;
+}
+
 /** Smoothly pan/zoom so the given node is centered (context flip). */
 export function centerOn(nodeId, snapshot) {
   const node = snapshot.nodes.find((n) => n.id === nodeId);

@@ -3,7 +3,7 @@ import { App } from '@modelcontextprotocol/ext-apps';
 import * as bridge from './bridge.js';
 import * as store from './store/store.js';
 import { attributeNode, attrValue, edge, hasAttrValue } from './store/model.js';
-import { initCanvas, render, centerOn, fitToView } from './viz/canvas.js';
+import { initCanvas, render, centerOn, fitToView, redistribute } from './viz/canvas.js';
 import { renderLegend } from './viz/legend.js';
 import { initPanel, showPanel, hidePanel } from './ui/panel.js';
 import { initSearch } from './ui/search.js';
@@ -212,8 +212,16 @@ function resetCanvas() {
 
 // ---------- UI wiring ----------
 
+function redistributeNow() {
+  const n = redistribute();
+  if (!n) return;
+  centerOn(store.getFocusId(), store.snapshot());
+  setStatus(`Redistributed ${n} nodes`);
+}
+
 function onStoreChange(snapshot) {
   render(snapshot);
+  $('redistribute-btn').disabled = snapshot.nodes.length === 0;
   $('stat-nodes').textContent = `${snapshot.nodes.length} nodes`;
   $('stat-edges').textContent = `${snapshot.edges.length} edges`;
 
@@ -268,6 +276,13 @@ function initUi() {
   });
   initSearch((user) => loadUserAndFocus(user));
   $('fit-btn').addEventListener('click', () => fitToView());
+  $('redistribute-btn').addEventListener('click', redistributeNow);
+  document.addEventListener('keydown', (e) => {
+    if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return; // typing, not a shortcut
+    e.preventDefault();
+    redistributeNow();
+  });
   initExpandToggle();
   $('stat-credit').textContent = `Darren Robinson · v${__APP_VERSION__}`;
   store.subscribe(onStoreChange);
