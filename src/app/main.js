@@ -3,7 +3,7 @@ import { App } from '@modelcontextprotocol/ext-apps';
 import * as bridge from './bridge.js';
 import * as store from './store/store.js';
 import { attributeNode, attrValue, edge, hasAttrValue } from './store/model.js';
-import { initCanvas, render, centerOn } from './viz/canvas.js';
+import { initCanvas, render, centerOn, fitToView } from './viz/canvas.js';
 import { renderLegend } from './viz/legend.js';
 import { initPanel, showPanel, hidePanel } from './ui/panel.js';
 import { initSearch } from './ui/search.js';
@@ -267,6 +267,7 @@ function initUi() {
     onReset: resetCanvas
   });
   initSearch((user) => loadUserAndFocus(user));
+  $('fit-btn').addEventListener('click', () => fitToView());
   initExpandToggle();
   $('stat-credit').textContent = `Darren Robinson · v${__APP_VERSION__}`;
   store.subscribe(onStoreChange);

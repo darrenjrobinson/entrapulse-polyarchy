@@ -262,6 +262,8 @@ button.ghost:hover { background: #4f8ef71a; }
   user-select: none;
 }
 .node.focus text, .node.selected text { fill: var(--text); font-weight: 600; }
+/* semantic zoom: far out, labels would be a smear — keep only the focus and selection */
+.zoomed-out .node:not(.focus):not(.selected) .node-label { display: none; }
 
 .edge { stroke-opacity: 0.55; }
 .edge.dim, .edge.dim-hover { stroke-opacity: 0.08; }

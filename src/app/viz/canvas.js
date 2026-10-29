@@ -29,6 +29,10 @@ let lastClick = { id: null, t: 0 };
 const DBLCLICK_MS = 450;
 const FADE_IN_MS = 300;
 const FADE_OUT_MS = 200;
+const LABEL_MIN_SCALE = 0.6; // below this zoom only the focus and selection keep labels
+const FIT_PADDING = 40;
+const FIT_MAX_SCALE = 1.5; // a tiny graph is not blown up past this
+let fitPending = false; // a structural change happened; fit once the layout settles
 let currentFilters = { edgeKinds: new Set(), nodeTypes: new Set() }; // sets = hidden
 let hoverId = null;
 let dragging = false;
@@ -53,7 +57,10 @@ export function initCanvas(container, callbacks = {}) {
   zoomBehavior = d3
     .zoom()
     .scaleExtent([0.15, 4])
-    .on('zoom', (event) => viewport.attr('transform', event.transform));
+    .on('zoom', (event) => {
+      viewport.attr('transform', event.transform);
+      viewport.classed('zoomed-out', event.transform.k < LABEL_MIN_SCALE);
+    });
 
   svg.call(zoomBehavior).on('dblclick.zoom', null);
   svg.on('click', (event) => {
@@ -67,7 +74,50 @@ export function initCanvas(container, callbacks = {}) {
     .force('collide', d3.forceCollide().radius((d) => radiusOf(d, false) + 14))
     // the radial force also centres the graph, so no forceX/forceY
     .force('radial', d3.forceRadial(ringRadius, 0, 0).strength(0.8))
-    .on('tick', tick);
+    .on('tick', tick)
+    .on('end', () => {
+      // auto-fit after an expansion only when the graph no longer fits; a small
+      // graph keeps the zoom the user (or the open glide) chose
+      if (!fitPending) return;
+      fitPending = false;
+      if (overflows()) fitToView();
+    });
+}
+
+/** Bounding box of the positioned nodes, padded for radius and label; null when empty. */
+function graphBounds() {
+  const placed = simulation.nodes().filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y));
+  if (!placed.length) return null;
+  const [x0, x1] = d3.extent(placed, (n) => n.x);
+  const [y0, y1] = d3.extent(placed, (n) => n.y);
+  const pad = 30;
+  return { x0: x0 - pad, x1: x1 + pad, y0: y0 - pad, y1: y1 + pad };
+}
+
+/** True when the graph, at the current zoom, is larger than the viewport. */
+function overflows() {
+  const b = graphBounds();
+  if (!b) return false;
+  const { width, height } = svg.node().getBoundingClientRect();
+  const k = d3.zoomTransform(svg.node()).k;
+  return (b.x1 - b.x0) * k > width - 2 * FIT_PADDING || (b.y1 - b.y0) * k > height - 2 * FIT_PADDING;
+}
+
+/** Pan and zoom so every node is in view, never magnifying past FIT_MAX_SCALE. */
+export function fitToView() {
+  const b = graphBounds();
+  if (!b) return;
+  const { width, height } = svg.node().getBoundingClientRect();
+  if (width < 10 || height < 10) return;
+  const [kMin, kMax] = zoomBehavior.scaleExtent();
+  const k = Math.max(
+    kMin,
+    Math.min(FIT_MAX_SCALE, kMax, (width - 2 * FIT_PADDING) / (b.x1 - b.x0), (height - 2 * FIT_PADDING) / (b.y1 - b.y0))
+  );
+  const cx = (b.x0 + b.x1) / 2;
+  const cy = (b.y0 + b.y1) / 2;
+  const t = d3.zoomIdentity.translate(width / 2 - cx * k, height / 2 - cy * k).scale(k);
+  svg.transition().duration(600).call(zoomBehavior.transform, t);
 }
 
 /** Radial force target: each hop is a ring; unreachable nodes sit outside them all. */
@@ -336,6 +386,7 @@ export function render(snapshot) {
     simulation.force('radial').radius(ringRadius); // re-read every node's fresh hop
     simulation.alpha(0.5).restart();
     tick(); // position everything immediately — never render a frame without transforms
+    fitPending = true;
   }
 
   applyFilters();
