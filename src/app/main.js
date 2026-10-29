@@ -246,7 +246,8 @@ function initUi() {
     onBackgroundClick: () => {
       store.setSelected(null);
       hidePanel();
-    }
+    },
+    neighbors: (id) => store.neighbors(id).map((n) => n.id)
   });
 
   initPanel({
