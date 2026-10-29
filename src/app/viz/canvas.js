@@ -27,6 +27,8 @@ let outerRing = RING_BASE; // where unreachable (hop Infinity) nodes sit
 let lastClick = { id: null, t: 0 };
 
 const DBLCLICK_MS = 450;
+const FADE_IN_MS = 300;
+const FADE_OUT_MS = 200;
 let currentFilters = { edgeKinds: new Set(), nodeTypes: new Set() }; // sets = hidden
 
 export function initCanvas(container, callbacks = {}) {
@@ -218,7 +220,16 @@ export function render(snapshot) {
   edgeLayer
     .selectAll('line')
     .data(edges, (d) => d.id)
-    .join('line')
+    .join(
+      (enter) => {
+        const line = enter.append('line').attr('opacity', 0);
+        line.transition('fade').duration(FADE_IN_MS).attr('opacity', 1);
+        return line;
+      },
+      // an element still fading out can be re-joined: cancel the pending remove
+      (update) => update.interrupt('fade').attr('opacity', 1),
+      (exit) => exit.interrupt('fade').transition('fade').duration(FADE_OUT_MS).attr('opacity', 0).remove()
+    )
     .attr('class', 'edge')
     .attr('stroke', (d) => edgeColor(d.kind))
     .attr('stroke-width', 1.5);
@@ -232,7 +243,9 @@ export function render(snapshot) {
           .append('g')
           .attr('class', 'node')
           .attr('tabindex', 0)
-          .attr('role', 'button');
+          .attr('role', 'button')
+          .attr('opacity', 0); // a presentation attribute, so the .dim CSS rule still wins
+        g.transition('fade').duration(FADE_IN_MS).attr('opacity', 1);
         g.call(dragBehavior());
         // Double-click is detected from two clicks on the same node rather
         // than the native dblclick event — the native event needs both clicks
@@ -260,13 +273,12 @@ export function render(snapshot) {
         });
         return g;
       },
-      (update) => update,
-      (exit) => exit.remove()
+      (update) => update.interrupt('fade').attr('opacity', 1),
+      (exit) => exit.interrupt('fade').transition('fade').duration(FADE_OUT_MS).attr('opacity', 0).remove()
     )
     .classed('focus', (d) => d.id === focusId)
     .classed('selected', (d) => d.id === snapshot.selectedId)
-    // on the merged selection so it tracks label changes — drawNode rebuilds
-    // children every render but attributes on the <g> survive
+    // on the merged selection so it tracks label changes
     .attr('aria-label', (d) => `${d.type}: ${d.label}`)
     .call(drawNode, { focusId, maxHop });
 
