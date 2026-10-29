@@ -10,10 +10,20 @@ const LINK_DISTANCE = {
   attribute: 100
 };
 
+// Hop rings: the focus is pinned at the ring centre and every hop sits on its
+// own ring, so distance from the focus is a position, not just a colour.
+const RING_BASE = 120; // ring spacing — ring 1 matches the reportsTo link distance
+const RING_GAP = 10; // breathing room between neighbours sharing a ring
+
 let svg, viewport, edgeLayer, nodeLayer, simulation, zoomBehavior;
 let handlers = {};
 let lastNodeCount = 0;
 let lastEdgeCount = 0;
+let lastFocusId = null;
+let lastFocusNode = null; // kept by reference: the store caches node objects across resets
+let ringCenter = { x: 0, y: 0 };
+let ringRadii = new Map(); // hop -> radius, recomputed on every reheat
+let outerRing = RING_BASE; // where unreachable (hop Infinity) nodes sit
 let lastClick = { id: null, t: 0 };
 
 const DBLCLICK_MS = 450;
@@ -49,9 +59,66 @@ export function initCanvas(container, callbacks = {}) {
     .force('link', d3.forceLink().id((d) => d.id).distance((l) => LINK_DISTANCE[l.kind] ?? 100))
     .force('charge', d3.forceManyBody().strength(-300))
     .force('collide', d3.forceCollide().radius((d) => radiusOf(d, false) + 14))
-    .force('x', d3.forceX().strength(0.03))
-    .force('y', d3.forceY().strength(0.03))
+    // the radial force also centres the graph, so no forceX/forceY
+    .force('radial', d3.forceRadial(ringRadius, 0, 0).strength(0.8))
     .on('tick', tick);
+}
+
+/** Radial force target: each hop is a ring; unreachable nodes sit outside them all. */
+function ringRadius(d) {
+  if (d.hop === Infinity || d.hop == null) return outerRing;
+  return ringRadii.get(d.hop) ?? d.hop * RING_BASE;
+}
+
+/**
+ * Size each ring so its population fits around the circumference — a big
+ * group fan-out grows its ring instead of overlapping — and keep rings
+ * monotonic so a crowded inner ring never swallows the next one.
+ */
+function computeRings(nodes) {
+  const span = new Map(); // hop -> summed node diameters + gaps
+  for (const n of nodes) {
+    if (n.hop === Infinity || n.hop == null) continue;
+    span.set(n.hop, (span.get(n.hop) ?? 0) + 2 * radiusOf(n, n.hop === 0) + RING_GAP);
+  }
+  ringRadii = new Map();
+  let prev = 0;
+  for (const hop of [...span.keys()].sort((a, b) => a - b)) {
+    const r = hop === 0
+      ? 0
+      : Math.max(hop * RING_BASE, span.get(hop) / (2 * Math.PI), prev + RING_BASE * 0.6);
+    ringRadii.set(hop, r);
+    prev = r;
+  }
+  outerRing = prev + RING_BASE;
+}
+
+function moveRingCenter(x, y) {
+  ringCenter = { x, y };
+  simulation.force('radial').x(x).y(y);
+}
+
+/**
+ * The focus is the ring centre. Rather than teleporting a new focus to the
+ * origin, the rings move to wherever that node already sits, so a context flip
+ * re-rings the graph in place and the centerOn glide lands on it.
+ */
+function retarget(nodes, focusId) {
+  if (lastFocusNode) {
+    lastFocusNode.fx = null;
+    lastFocusNode.fy = null;
+  }
+  lastFocusId = focusId;
+  lastFocusNode = nodes.find((n) => n.id === focusId) ?? null;
+  if (!lastFocusNode) return;
+  if (Number.isFinite(lastFocusNode.x) && Number.isFinite(lastFocusNode.y)) {
+    moveRingCenter(lastFocusNode.x, lastFocusNode.y);
+  } else {
+    lastFocusNode.x = ringCenter.x; // a freshly loaded focus starts at the centre
+    lastFocusNode.y = ringCenter.y;
+  }
+  lastFocusNode.fx = ringCenter.x;
+  lastFocusNode.fy = ringCenter.y;
 }
 
 function tick() {
@@ -83,9 +150,11 @@ function dragBehavior() {
       }
       d.fx = event.x;
       d.fy = event.y;
+      if (d === lastFocusNode) moveRingCenter(event.x, event.y); // the rings follow the focus
     })
     .on('end', (event, d) => {
       if (heated && !event.active) simulation.alphaTarget(0);
+      if (d === lastFocusNode) return; // the focus stays pinned as the ring centre
       d.fx = null;
       d.fy = null;
     });
@@ -168,15 +237,20 @@ export function render(snapshot) {
     .attr('aria-label', (d) => `${d.type}: ${d.label}`)
     .call(drawNode, { focusId, maxHop });
 
-  // Reheat only on structural change — selection/focus/photo/theme re-renders
-  // must leave positions alone or a double-click's first click scatters the
-  // graph before the second click lands. Counts suffice: nodes/edges are only
-  // ever added (or wiped by clear()), never swapped one-for-one.
-  if (nodes.length !== lastNodeCount || edges.length !== lastEdgeCount) {
+  // Reheat only on structural change or a context flip — selection/photo/theme
+  // re-renders must leave positions alone or a double-click's first click
+  // scatters the graph before the second click lands (the first click only
+  // selects; the focus moves on the second). Counts suffice for structure:
+  // nodes/edges are only ever added (or wiped by clear()), never swapped.
+  const structural = nodes.length !== lastNodeCount || edges.length !== lastEdgeCount;
+  if (structural || focusId !== lastFocusId) {
     lastNodeCount = nodes.length;
     lastEdgeCount = edges.length;
+    if (focusId !== lastFocusId) retarget(nodes, focusId);
+    computeRings(nodes);
     simulation.nodes(nodes);
     simulation.force('link').links(edges);
+    simulation.force('radial').radius(ringRadius); // re-read every node's fresh hop
     simulation.alpha(0.5).restart();
   }
 
