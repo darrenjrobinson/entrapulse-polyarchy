@@ -14,6 +14,7 @@ export const USER_FIELDS = [
 ].join(',');
 
 const SELECT = `$select=${USER_FIELDS}`;
+const GROUP_FIELDS = 'id,displayName,description,groupTypes,mailEnabled,securityEnabled,membershipRule';
 
 export interface GraphNode {
   id: string;
@@ -261,6 +262,13 @@ export class GraphClient {
   async searchUsers(term: string): Promise<any[]> {
     const q = encodeURIComponent(`"displayName:${term}" OR "userPrincipalName:${term}"`);
     const page = await this.gfetch(`/users?$search=${q}&${SELECT}&$top=15`, { advanced: true });
+    return page?.value ?? [];
+  }
+
+  /** Groups by display name (tokenised) or mail (prefix) — $search needs the eventual-consistency header. */
+  async searchGroups(term: string): Promise<any[]> {
+    const q = encodeURIComponent(`"displayName:${term}" OR "mail:${term}"`);
+    const page = await this.gfetch(`/groups?$search=${q}&$select=${GROUP_FIELDS}&$top=15`, { advanced: true });
     return page?.value ?? [];
   }
 

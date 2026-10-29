@@ -44,6 +44,9 @@ roles, app assignments — for the assistant to reason over, no UI required.
   is the way back to full canvas after minimising in the host. Hidden on hosts
   without fullscreen support.
 - **Legend** checkboxes filter relationship kinds and object types in place.
+- **Search** follows the view: on the Groups tab it searches groups (showing type and
+  assigned/dynamic), everywhere else people. Picking a group makes it the focus and fans
+  out its members — the starting point for large orgs.
 
 The graph accumulates across dimensions: one intersecting polyarchy, not four separate
 charts. **People** are shaded by degrees of separation from the focus (blue ramp);
@@ -176,7 +179,7 @@ filter.
 |---|---|
 | `visualize-identity` | Open the polyarchy focused on you, or `{search: "name"}` / `{userId}`. Ambiguous names don't guess: the tool returns the candidates (with object ids) so the assistant can ask which one you meant, then re-call with `userId`. A GUID passed as `search` is treated as an object id directly |
 | `polyarchy-expand` | Relationships for one node as a nodes/edges delta (org/groups/access/attributes; group/role members; attribute cohorts — `attr` accepts nested paths). The full delta — every node with object id, and group type / assigned-vs-dynamic for groups — is returned to the caller; it does not redraw an already-open canvas (the UI fetches its own data on interaction) |
-| `polyarchy-search` | Find people by name/UPN — returns each match with UPN, title/department and object id |
+| `polyarchy-search` | Find people by name/UPN (default), or groups by name/mail with `scope: "groups"` — returns each match with its object id, plus UPN and title/department for people or group type and assigned/dynamic for groups |
 | `polyarchy-report` | Structured JSON report of a user's relationships, no UI needed: full manager chain + direct reports, group memberships (with group type and assigned/dynamic), directory roles, app assignments, core attributes — pick `dimensions` or take `all` |
 | `set-access-token` / `get-auth-status` | Token passthrough + auth diagnostics |
 

@@ -2,11 +2,11 @@ import './styles.css';
 import { App } from '@modelcontextprotocol/ext-apps';
 import * as bridge from './bridge.js';
 import * as store from './store/store.js';
-import { attributeNode, attrValue, edge, hasAttrValue } from './store/model.js';
 import { initCanvas, render, centerOn, fitToView, redistribute } from './viz/canvas.js';
+import { attributeNode, attrValue, edge, groupNode, hasAttrValue } from './store/model.js';
 import { renderLegend } from './viz/legend.js';
 import { initPanel, showPanel, hidePanel } from './ui/panel.js';
-import { initSearch } from './ui/search.js';
+import { initSearch, setSearchScope } from './ui/search.js';
 import { initToolbar, getView, getPivotAttr } from './ui/toolbar.js';
 
 const $ = (id) => document.getElementById(id);
@@ -199,11 +199,20 @@ async function loadUserAndFocus(u) {
   flipContext(node);
 }
 
+/** A group picked from search becomes the focus and its members fan out. */
+async function loadGroupAndFocus(g) {
+  $('welcome').hidden = true;
+  const node = store.upsertNode({ hop: Infinity, expanded: false, photoUrl: null, ...groupNode(g) });
+  loadPhoto(node);
+  store.notify();
+  flipContext(node);
+}
+
 function resetCanvas() {
   store.resetCanvas();
   hidePanel();
   $('welcome-msg').textContent =
-    'Canvas cleared. Search for a person above, or ask the host to open a new polyarchy — ' +
+    'Canvas cleared. Search for a person or group above, or ask the host to open a new polyarchy — ' +
     'anything already explored reloads instantly from cache.';
   $('welcome').hidden = false;
   setStatus('Canvas cleared (cache kept)');
@@ -236,6 +245,7 @@ function onStoreChange(snapshot) {
 }
 
 function onViewChange(view) {
+  setSearchScope(view === 'groups' ? 'groups' : 'users');
   if (view === 'attributes') {
     const hubs = buildAttributeHubs();
     setStatus(hubs ? `Pivoted on ${getPivotAttr()}` : `No ${getPivotAttr()} values loaded yet`);
@@ -274,7 +284,6 @@ function initUi() {
     },
     onReset: resetCanvas
   });
-  initSearch((user) => loadUserAndFocus(user));
   $('fit-btn').addEventListener('click', () => fitToView());
   $('redistribute-btn').addEventListener('click', redistributeNow);
   document.addEventListener('keydown', (e) => {
@@ -283,6 +292,7 @@ function initUi() {
     e.preventDefault();
     redistributeNow();
   });
+  initSearch((hit, scope) => (scope === 'groups' ? loadGroupAndFocus(hit) : loadUserAndFocus(hit)));
   initExpandToggle();
   $('stat-credit').textContent = `Darren Robinson · v${__APP_VERSION__}`;
   store.subscribe(onStoreChange);

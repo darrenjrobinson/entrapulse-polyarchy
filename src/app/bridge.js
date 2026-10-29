@@ -38,6 +38,11 @@ export async function searchUsers(term) {
   return users ?? [];
 }
 
+export async function searchGroups(term) {
+  const { groups } = await call('polyarchy-search', { term, scope: 'groups' });
+  return groups ?? [];
+}
+
 export async function getManager(userId) {
   const { manager } = await call('get-manager', { userId });
   return manager ?? null;
