@@ -170,6 +170,8 @@ export function drawNode(selection, { focusId, maxHop }) {
       glyph = g.insert('g', 'text.node-label').attr('class', 'glyph').attr('data-glyph', variant);
       buildGlyph(glyph, d, r0, fill, variant);
     } else {
+      // an upsert can rename a node without changing its variant
+      glyph.select('text.node-initials').text(initials(d.label));
       glyph
         .selectAll('text.node-initials, use')
         .transition('tint')
