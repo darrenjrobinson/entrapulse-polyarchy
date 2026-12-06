@@ -475,7 +475,10 @@ export function radialSeed(nodes, edges) {
   const children = new Map();
   const inTree = new Set([focus.id]);
   const adopt = (parent, child) => {
-    if (inTree.has(child.id) || child.hop !== parent.hop + 1) return;
+    // Infinity + 1 === Infinity: without the finiteness check two linked nodes
+    // left over from an earlier, disconnected exploration would adopt each
+    // other, land in neither the tree nor the outer ring, and never move
+    if (inTree.has(child.id) || !Number.isFinite(parent.hop) || child.hop !== parent.hop + 1) return;
     inTree.add(child.id);
     (children.get(parent.id) ?? children.set(parent.id, []).get(parent.id)).push(child);
   };
