@@ -286,9 +286,11 @@ function initUi() {
   });
   $('fit-btn').addEventListener('click', () => fitToView());
   $('redistribute-btn').addEventListener('click', redistributeNow);
-  document.addEventListener('keydown', (e) => {
+  // R redistributes only while the graph itself has keyboard focus (the canvas,
+  // or a node in it), never from the toolbar, panel or search: a stray "r"
+  // from speech input elsewhere must not re-lay out the graph (WCAG 2.1.4)
+  $('canvas').addEventListener('keydown', (e) => {
     if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return; // typing, not a shortcut
     e.preventDefault();
     redistributeNow();
   });

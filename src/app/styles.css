@@ -249,6 +249,8 @@ button.ghost:disabled { opacity: 0.35; cursor: default; }
 #stage { position: relative; flex: 1; min-height: 0; }
 
 #canvas { position: absolute; inset: 0; }
+#canvas:focus { outline: none; }
+#canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 #canvas svg { display: block; width: 100%; height: 100%; cursor: grab; }
 #canvas svg:active { cursor: grabbing; }
