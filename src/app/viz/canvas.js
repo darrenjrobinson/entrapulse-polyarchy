@@ -108,17 +108,24 @@ function overflows() {
   return (b.x1 - b.x0) * k > width - 2 * FIT_PADDING || (b.y1 - b.y0) * k > height - 2 * FIT_PADDING;
 }
 
-/** Pan and zoom so every node is in view, never magnifying past FIT_MAX_SCALE. */
+/**
+ * Pan and zoom so every node is in view, never magnifying past FIT_MAX_SCALE.
+ * A graph too big for the default zoom floor lowers the floor to the scale it
+ * needs, so Fit (and Redistribute's framing) never leaves nodes clipped.
+ */
 export function fitToView() {
   const b = graphBounds();
   if (!b) return;
   const { width, height } = svg.node().getBoundingClientRect();
   if (width < 10 || height < 10) return;
   const [kMin, kMax] = zoomBehavior.scaleExtent();
-  const k = Math.max(
-    kMin,
-    Math.min(FIT_MAX_SCALE, kMax, (width - 2 * FIT_PADDING) / (b.x1 - b.x0), (height - 2 * FIT_PADDING) / (b.y1 - b.y0))
+  const k = Math.min(
+    FIT_MAX_SCALE,
+    kMax,
+    (width - 2 * FIT_PADDING) / (b.x1 - b.x0),
+    (height - 2 * FIT_PADDING) / (b.y1 - b.y0)
   );
+  if (k < kMin) zoomBehavior.scaleExtent([k, kMax]);
   const cx = (b.x0 + b.x1) / 2;
   const cy = (b.y0 + b.y1) / 2;
   const t = d3.zoomIdentity.translate(width / 2 - cx * k, height / 2 - cy * k).scale(k);
