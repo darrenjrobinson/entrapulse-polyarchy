@@ -167,17 +167,26 @@ export function placeNewNodes(nodes, edges, focusId) {
   for (const n of nodes) {
     if (Number.isFinite(n.x) && Number.isFinite(n.y)) positioned.set(n.id, n);
   }
-  const idOf = (e) => (typeof e === 'object' ? e.id : e);
   const focus = focusId ? positioned.get(focusId) : undefined;
+  // index neighbours once so each new node inspects only its own edges
+  // (a 10k-member group fan-out would otherwise rescan every edge per node)
+  const neighbours = new Map();
+  const link = (a, b) => (neighbours.get(a) ?? neighbours.set(a, []).get(a)).push(b);
+  for (const e of edges) {
+    const src = idOf(e.source);
+    const tgt = idOf(e.target);
+    link(src, tgt);
+    link(tgt, src);
+  }
   for (const n of nodes) {
     if (positioned.has(n.id)) continue;
+    // first positioned neighbour other than the focus; else the focus
     let anchor = focus;
-    for (const e of edges) {
-      const src = idOf(e.source);
-      const tgt = idOf(e.target);
-      if (src === n.id && positioned.has(tgt)) anchor = positioned.get(tgt);
-      else if (tgt === n.id && positioned.has(src)) anchor = positioned.get(src);
-      if (anchor && anchor !== focus) break;
+    for (const id of neighbours.get(n.id) ?? []) {
+      const p = positioned.get(id);
+      if (!p) continue;
+      anchor = p;
+      if (p !== focus) break;
     }
     const angle = Math.random() * 2 * Math.PI;
     const radius = 40 + Math.random() * 50;

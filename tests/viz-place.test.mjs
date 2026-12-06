@@ -45,3 +45,29 @@ test('edges d3 has already resolved to node objects still anchor', () => {
   placeNewNodes([parent, child], [{ id: 'e', source: parent, target: child }], null);
   assert.ok(dist(parent, child) <= 90);
 });
+
+test('a neighbour beats the focus even when the focus edge comes first', () => {
+  const focus = { id: 'f', x: 0, y: 0 };
+  const parent = { id: 'p', x: 900, y: 900 };
+  const child = { id: 'c' };
+  placeNewNodes(
+    [focus, parent, child],
+    [{ id: 'e1', source: 'f', target: 'c' }, { id: 'e2', source: 'c', target: 'p' }],
+    'f'
+  );
+  assert.ok(dist(parent, child) <= 90, 'child blooms from its non-focus neighbour');
+});
+
+test('a big fan-out reads each edge once, not once per new node', () => {
+  const focus = { id: 'f', x: 0, y: 0 };
+  const members = Array.from({ length: 2000 }, (_, i) => ({ id: `m${i}` }));
+  let reads = 0;
+  const edges = members.map((m) => ({
+    id: `f|${m.id}`,
+    get source() { reads++; return 'f'; },
+    target: m.id
+  }));
+  placeNewNodes([focus, ...members], edges, 'f');
+  for (const m of members) assert.ok(dist(focus, m) <= 90, `${m.id} anchored on the focus`);
+  assert.ok(reads <= 2 * edges.length, `edge sources were read ${reads} times for ${edges.length} edges`);
+});
