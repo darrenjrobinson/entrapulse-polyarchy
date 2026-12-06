@@ -67,3 +67,15 @@ test('edges still carrying id strings are skipped, not crashed on', () => {
   assert.equal(radialSeed([f, a], [{ id: 'e', source: 'f', target: 'a', kind: 'memberOf' }]), 2);
   assert.ok(Number.isFinite(a.x), 'unparented reachable node still lands on the outer ring');
 });
+
+test('linked nodes from a disconnected earlier exploration land on the outer ring', () => {
+  const f = { id: 'f', type: 'user', hop: 0, x: 0, y: 0 };
+  const a = { id: 'a', type: 'user', hop: 1 };
+  const y1 = { id: 'y1', type: 'user', hop: Infinity, x: 999, y: 999 };
+  const y2 = { id: 'y2', type: 'group', hop: Infinity, x: -999, y: 999 };
+  radialSeed([f, a, y1, y2], [link(f, a), link(y1, y2)]);
+  const outer = dist(f, a) + 120; // R + RING_BASE for an uncrowded one-hop tree
+  for (const n of [y1, y2]) {
+    assert.ok(Math.abs(dist(f, n) - outer) < 1e-6, `${n.id} sits on the outer ring, ${dist(f, n)} from the focus`);
+  }
+});
