@@ -290,18 +290,25 @@ function applyHover() {
   edgeLayer
     .selectAll('line')
     .classed('dim-hover', (d) => keep !== null && idOf(d.source) !== hoverId && idOf(d.target) !== hoverId);
-  if (hoverId) raiseKeepingFocus(nodeLayer.selectAll('g.node').filter((d) => d.id === hoverId));
+  if (hoverId) keepingFocus(() => nodeLayer.selectAll('g.node').filter((d) => d.id === hoverId).raise());
 }
 
 /**
- * selection.raise() re-appends the element, and moving a focused element
- * drops focus to <body>: clicking a node (which selects, re-renders and raises
- * it) would silently lose keyboard focus, so keys like R and F stop working.
+ * Run fn, then hand keyboard focus back if fn moved the focused element.
+ * Moving a focused element in the DOM drops focus to <body>, and the canvas
+ * moves nodes all the time: raise() puts the focus/selection/hovered node on
+ * top, and the next join() re-orders it back. Clicking a node (select, then
+ * re-render) would otherwise lose focus at once, and R/F/Enter stop working.
  */
-function raiseKeepingFocus(selection) {
+function keepingFocus(fn) {
   const active = document.activeElement;
-  selection.raise();
-  if (active && active !== document.activeElement && active.isConnected) active.focus({ preventScroll: true });
+  try {
+    return fn();
+  } finally {
+    if (active && active !== document.activeElement && active.isConnected) {
+      active.focus({ preventScroll: true });
+    }
+  }
 }
 
 /**
@@ -339,6 +346,10 @@ function applyFilters() {
 
 /** Re-join the store snapshot into the SVG and reheat the simulation. */
 export function render(snapshot) {
+  keepingFocus(() => draw(snapshot));
+}
+
+function draw(snapshot) {
   const { nodes, edges, focusId } = snapshot;
   const maxHop = nodes.reduce((m, n) => (n.hop !== Infinity && n.hop > m ? n.hop : m), 1);
 
@@ -417,9 +428,10 @@ export function render(snapshot) {
     .call(drawNode, { focusId, maxHop });
 
   // the focus and the selection sit on top so their labels are never covered
-  raiseKeepingFocus(
-    nodeLayer.selectAll('g.node').filter((d) => d.id === focusId || d.id === snapshot.selectedId)
-  );
+  nodeLayer
+    .selectAll('g.node')
+    .filter((d) => d.id === focusId || d.id === snapshot.selectedId)
+    .raise();
 
   // Reheat only on structural change or a context flip — selection/photo/theme
   // re-renders must leave positions alone or a double-click's first click
