@@ -46,15 +46,16 @@ roles, app assignments — for the assistant to reason over, no UI required.
 - **Hover** a node to highlight its neighbourhood: its direct relationships stay lit
   and everything else fades back. Hover an edge for a tooltip naming both ends and
   the relationship.
-- **Fit** (toolbar) frames the whole graph. The canvas also refits by itself when
-  an expansion grows the graph past the window.
+- **Fit** (toolbar button only, no shortcut) frames the whole graph. The canvas also
+  refits by itself when an expansion leaves any node outside the window.
 - **Redistribute** (toolbar, or **R** while the graph has focus) re-lays out a
   tangled graph as a radial tree around the focus, then frames the result. The focus
   stays put. Useful once several intersections are loaded and the forces alone keep
   the knots.
-- **Keyboard:** Tab moves through the nodes; Enter or Space opens a node's profile,
-  F makes it the focus, and R redistributes. Shortcuts only act while the graph has
-  focus, never while you're typing or on the toolbar.
+- **Keyboard:** Tab moves through the nodes. On a selected node, Enter or Space opens
+  its profile and **F makes it the focus**, the keyboard equivalent of double-click
+  (F is not Fit). **R** redistributes from anywhere on the graph. Shortcuts only act
+  while the graph has focus, never while you're typing or on the toolbar.
 - **Legend** checkboxes filter relationship kinds and object types in place.
 - **Search** follows the view: on the Groups tab it searches groups (showing type and
   assigned/dynamic), everywhere else people. Picking a group makes it the focus and fans
