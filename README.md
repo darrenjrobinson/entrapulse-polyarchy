@@ -43,16 +43,35 @@ roles, app assignments — for the assistant to reason over, no UI required.
   card. The automatic fullscreen claim happens only when a polyarchy opens, so this
   is the way back to full canvas after minimising in the host. Hidden on hosts
   without fullscreen support.
+- **Hover** a node to highlight its neighbourhood: its direct relationships stay lit
+  and everything else fades back. Hover an edge for a tooltip naming both ends and
+  the relationship.
+- **Fit** (toolbar) frames the whole graph. The canvas also refits by itself when
+  an expansion grows the graph past the window.
+- **Redistribute** (toolbar, or **R** while the graph has focus) re-lays out a
+  tangled graph as a radial tree around the focus, then frames the result. The focus
+  stays put. Useful once several intersections are loaded and the forces alone keep
+  the knots.
+- **Keyboard:** Tab moves through the nodes; Enter or Space opens a node's profile,
+  F makes it the focus, and R redistributes. Shortcuts only act while the graph has
+  focus, never while you're typing or on the toolbar.
 - **Legend** checkboxes filter relationship kinds and object types in place.
 - **Search** follows the view: on the Groups tab it searches groups (showing type and
   assigned/dynamic), everywhere else people. Picking a group makes it the focus and fans
   out its members — the starting point for large orgs.
 
 The graph accumulates across dimensions: one intersecting polyarchy, not four separate
-charts. **People** are shaded by degrees of separation from the focus (blue ramp);
-**groups, roles, apps and attribute hubs** wear the colour of the relationship that
-connects them — matching their edges — faded with distance so the hop cue survives.
-Light and dark theme follow your MCP client.
+charts. Nodes sit on **rings by hop** around the focus, so the first ring is everything
+one relationship away, the second two away, and so on; a big group fan-out widens its
+ring rather than piling up. Newly loaded nodes grow out of the node you expanded and
+fade in, and colours ease when the focus moves. **People** are shaded by degrees of
+separation from the focus (blue ramp); **groups, roles, apps and attribute hubs** wear
+the colour of the relationship that connects them — matching their edges — faded with
+distance so the hop cue survives. Membership of a **dynamic group** is drawn dashed,
+and a group's profile panel shows its kind (Microsoft 365, security, mail-enabled security or distribution list),
+whether membership is assigned or dynamic, and the membership rule. Zoomed out, labels
+give way to the shapes, except for the focus and the selected node. Light and dark
+theme follow your MCP client.
 
 ## Install (Claude Desktop example)
 
