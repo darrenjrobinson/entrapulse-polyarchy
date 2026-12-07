@@ -99,13 +99,23 @@ function graphBounds() {
   return { x0: x0 - pad, x1: x1 + pad, y0: y0 - pad, y1: y1 + pad };
 }
 
-/** True when the graph, at the current zoom, is larger than the viewport. */
+/** True when any part of the graph lies outside the viewport at the current pan and zoom. */
 function overflows() {
   const b = graphBounds();
   if (!b) return false;
   const { width, height } = svg.node().getBoundingClientRect();
-  const k = d3.zoomTransform(svg.node()).k;
-  return (b.x1 - b.x0) * k > width - 2 * FIT_PADDING || (b.y1 - b.y0) * k > height - 2 * FIT_PADDING;
+  return outsideView(b, d3.zoomTransform(svg.node()), width, height);
+}
+
+/**
+ * Pure part of overflows(): project graph-space bounds through the zoom
+ * transform ({ k, x, y }) and test them against the viewport. Size alone is
+ * not enough: a graph small enough to fit can still be panned partly off
+ * screen by an expansion that grows it on one side. Unit-tested in
+ * tests/viz-fit.test.mjs.
+ */
+export function outsideView(b, { k, x, y }, width, height) {
+  return b.x0 * k + x < 0 || b.y0 * k + y < 0 || b.x1 * k + x > width || b.y1 * k + y > height;
 }
 
 /**
