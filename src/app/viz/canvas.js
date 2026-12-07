@@ -290,7 +290,18 @@ function applyHover() {
   edgeLayer
     .selectAll('line')
     .classed('dim-hover', (d) => keep !== null && idOf(d.source) !== hoverId && idOf(d.target) !== hoverId);
-  if (hoverId) nodeLayer.selectAll('g.node').filter((d) => d.id === hoverId).raise();
+  if (hoverId) raiseKeepingFocus(nodeLayer.selectAll('g.node').filter((d) => d.id === hoverId));
+}
+
+/**
+ * selection.raise() re-appends the element, and moving a focused element
+ * drops focus to <body>: clicking a node (which selects, re-renders and raises
+ * it) would silently lose keyboard focus, so keys like R and F stop working.
+ */
+function raiseKeepingFocus(selection) {
+  const active = document.activeElement;
+  selection.raise();
+  if (active && active !== document.activeElement && active.isConnected) active.focus({ preventScroll: true });
 }
 
 /**
@@ -406,10 +417,9 @@ export function render(snapshot) {
     .call(drawNode, { focusId, maxHop });
 
   // the focus and the selection sit on top so their labels are never covered
-  nodeLayer
-    .selectAll('g.node')
-    .filter((d) => d.id === focusId || d.id === snapshot.selectedId)
-    .raise();
+  raiseKeepingFocus(
+    nodeLayer.selectAll('g.node').filter((d) => d.id === focusId || d.id === snapshot.selectedId)
+  );
 
   // Reheat only on structural change or a context flip — selection/photo/theme
   // re-renders must leave positions alone or a double-click's first click
