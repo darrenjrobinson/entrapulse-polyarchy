@@ -14,7 +14,10 @@ export const USER_FIELDS = [
 ].join(',');
 
 const SELECT = `$select=${USER_FIELDS}`;
-const GROUP_FIELDS = 'id,displayName,description,groupTypes,mailEnabled,securityEnabled,membershipRule';
+const GROUP_FIELDS = [
+  'id', 'displayName', 'description', 'groupTypes', 'mailEnabled', 'securityEnabled',
+  'membershipRule', 'membershipRuleProcessingState', 'isAssignableToRole'
+].join(',');
 
 export interface GraphNode {
   id: string;
@@ -237,7 +240,7 @@ export class GraphClient {
 
   async getMemberships(id: string) {
     const items = await this.getAll(
-      `/users/${id}/memberOf?$select=id,displayName,description,groupTypes,mailEnabled,securityEnabled,membershipRule`
+      `/users/${id}/memberOf?$select=${GROUP_FIELDS}`
     );
     return {
       groups: items.filter((o) => o['@odata.type'] === '#microsoft.graph.group'),
@@ -385,19 +388,29 @@ export class GraphClient {
   }
 
   async expandUserAccess(userId: string): Promise<Delta> {
-    const [{ roles }, assignments] = await Promise.all([
+    const [{ groups, roles }, assignments] = await Promise.all([
       this.getMemberships(userId),
       this.getAppRoleAssignments(userId)
     ]);
-    const nodes: GraphNode[] = [
-      ...roles.map(roleNode),
-      ...assignments.map((a: any) => spNode({ id: a.resourceId, displayName: a.resourceDisplayName }))
-    ];
-    const edges: GraphEdge[] = [
-      ...roles.map((r) => edge(userId, 'hasRole', r.id)),
-      ...assignments.map((a: any) => edge(userId, 'assignedApp', a.resourceId))
-    ];
-    return { nodes, edges, message: `${roles.length} roles, ${assignments.length} apps` };
+    const nodes: GraphNode[] = [...roles.map(roleNode)];
+    const edges: GraphEdge[] = [...roles.map((r) => edge(userId, 'hasRole', r.id))];
+    // /users/{id}/appRoleAssignments also returns assignments made to the
+    // user's direct groups (principalType 'Group'): draw those as
+    // user → group → app, not as if the app were assigned to the user
+    const groupById = new Map(groups.map((g) => [g.id, g]));
+    const apps = new Set<string>();
+    for (const a of assignments) {
+      apps.add(a.resourceId);
+      nodes.push(spNode({ id: a.resourceId, displayName: a.resourceDisplayName }));
+      if (viaGroup(a, userId)) {
+        nodes.push(groupNode(groupById.get(a.principalId) ?? { id: a.principalId, displayName: a.principalDisplayName }));
+        edges.push(edge(userId, 'memberOf', a.principalId));
+        edges.push(edge(a.principalId, 'assignedApp', a.resourceId));
+      } else {
+        edges.push(edge(userId, 'assignedApp', a.resourceId));
+      }
+    }
+    return { nodes, edges, message: `${roles.length} roles, ${apps.size} apps` };
   }
 
   async expandUserAttribute(userId: string, attr: string): Promise<Delta> {
@@ -482,7 +495,12 @@ export class GraphClient {
       tasks.push((async () => {
         const assignments = await this.getAppRoleAssignments(userId);
         report.applications = assignments.map((a: any) => ({
-          id: a.resourceId, displayName: a.resourceDisplayName
+          id: a.resourceId,
+          displayName: a.resourceDisplayName,
+          // assigned to one of the user's direct groups rather than to the user
+          ...(viaGroup(a, userId)
+            ? { via: { groupId: a.principalId, displayName: a.principalDisplayName } }
+            : {})
         }));
       })());
     }
@@ -496,6 +514,11 @@ export class GraphClient {
     }
     return report;
   }
+}
+
+/** An app role assignment granted to one of the user's groups, not to the user. */
+function viaGroup(a: any, userId: string): boolean {
+  return a.principalType === 'Group' && a.principalId !== userId;
 }
 
 function reportUser(u: any) {

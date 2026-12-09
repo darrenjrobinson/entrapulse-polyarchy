@@ -249,3 +249,50 @@ test('searchGroups searches /groups by display name or mail as an advanced query
   assert.match(calls[0].path, /groupTypes/, 'selects the fields the UI classifies groups by');
   assert.equal(calls[0].opts?.advanced, true, 'needs ConsistencyLevel: eventual');
 });
+
+test('expandUserAccess draws a group-granted app as user → group → app', async () => {
+  const client = stubClient();
+  client.gfetch = async (path) => {
+    if (path.startsWith('/users/u1/memberOf')) {
+      return { value: [{ '@odata.type': '#microsoft.graph.group', id: 'g1', displayName: 'Sales', securityEnabled: true }] };
+    }
+    if (path.startsWith('/users/u1/appRoleAssignments')) {
+      return {
+        value: [
+          { resourceId: 'sp1', resourceDisplayName: 'Salesforce', principalType: 'Group', principalId: 'g1', principalDisplayName: 'Sales' },
+          { resourceId: 'sp2', resourceDisplayName: 'Payroll', principalType: 'User', principalId: 'u1' }
+        ]
+      };
+    }
+    throw new Error(`unexpected path ${path}`);
+  };
+
+  const delta = await client.expandUserAccess('u1');
+  const edges = delta.edges.map((e) => e.id).sort();
+  assert.deepEqual(edges, ['g1|assignedApp|sp1', 'u1|assignedApp|sp2', 'u1|memberOf|g1']);
+  assert.equal(delta.nodes.find((n) => n.id === 'g1').data.securityEnabled, true, 'reuses the full membership record');
+  assert.equal(delta.message, '0 roles, 2 apps');
+});
+
+test('report() marks a group-granted app with the group it came through', async () => {
+  const client = stubClient();
+  client.gfetch = async (path) => {
+    if (path.startsWith('/users/u1/appRoleAssignments')) {
+      return { value: [{ resourceId: 'sp1', resourceDisplayName: 'Salesforce', principalType: 'Group', principalId: 'g1', principalDisplayName: 'Sales' }] };
+    }
+    if (path.startsWith('/users/u1')) return { id: 'u1', displayName: 'Una' };
+    throw new Error(`unexpected path ${path}`);
+  };
+  const r = await client.report('u1', ['applications']);
+  assert.deepEqual(r.applications, [{ id: 'sp1', displayName: 'Salesforce', via: { groupId: 'g1', displayName: 'Sales' } }]);
+});
+
+test('getMemberships selects the group fields the UI and explain-access need', async () => {
+  const client = stubClient();
+  const paths = [];
+  client.gfetch = async (path) => { paths.push(path); return { value: [] }; };
+  await client.getMemberships('u1');
+  for (const f of ['groupTypes', 'membershipRule', 'membershipRuleProcessingState', 'isAssignableToRole']) {
+    assert.ok(paths[0].includes(f), `selects ${f}`);
+  }
+});
