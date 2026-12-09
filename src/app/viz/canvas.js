@@ -100,6 +100,30 @@ function graphBounds() {
   return { x0: x0 - pad, x1: x1 + pad, y0: y0 - pad, y1: y1 + pad };
 }
 
+/**
+ * What Export needs to draw the whole graph, not just the visible part: the
+ * svg, its viewport group, and the graph's extent in graph space, labels
+ * included. Null when the canvas is empty.
+ */
+export function getExportFrame() {
+  const b = graphBounds();
+  if (!b) return null;
+  let x = b.x0, y = b.y0, width = b.x1 - b.x0, height = b.y1 - b.y0;
+  try {
+    // the viewport's own box, in its untransformed space, covers the labels too
+    const bb = viewport.node().getBBox();
+    if (bb.width > 0 && bb.height > 0) ({ x, y, width, height } = bb);
+  } catch {
+    // getBBox needs a rendered SVG; the node extent will do
+  }
+  const pad = 24;
+  return {
+    svg: svg.node(),
+    viewport: viewport.node(),
+    bounds: { x: x - pad, y: y - pad, width: width + 2 * pad, height: height + 2 * pad }
+  };
+}
+
 /** True when any part of the graph lies outside the viewport at the current pan and zoom. */
 function overflows() {
   const b = graphBounds();
