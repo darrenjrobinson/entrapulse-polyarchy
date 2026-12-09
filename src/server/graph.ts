@@ -62,12 +62,6 @@ export interface AccessExplanation extends Delta {
   notes: string[];
 }
 
-const ODATA_TYPE: Record<string, AccessTargetType> = {
-  '#microsoft.graph.group': 'group',
-  '#microsoft.graph.directoryRole': 'role',
-  '#microsoft.graph.servicePrincipal': 'app'
-};
-
 /** The appRoleId Graph uses for "assigned, no specific app role". */
 const DEFAULT_ACCESS_ROLE = '00000000-0000-0000-0000-000000000000';
 

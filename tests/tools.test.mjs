@@ -57,14 +57,14 @@ test('tools/list exposes the expected tools', async () => {
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
     'get-app-logo', 'get-auth-status', 'get-manager', 'get-photo',
-    'polyarchy-expand', 'polyarchy-report', 'polyarchy-search',
+    'polyarchy-expand', 'polyarchy-explain-access', 'polyarchy-report', 'polyarchy-search',
     'set-access-token', 'visualize-identity'
   ]);
 });
 
 test('person-taking tools all accept userId', async () => {
   const { tools } = await client.listTools();
-  for (const name of ['visualize-identity', 'polyarchy-report', 'polyarchy-expand', 'get-photo', 'get-manager']) {
+  for (const name of ['visualize-identity', 'polyarchy-report', 'polyarchy-expand', 'polyarchy-explain-access', 'get-photo', 'get-manager']) {
     const tool = tools.find((t) => t.name === name);
     assert.ok(tool.inputSchema?.properties?.userId, `${name} is missing a userId parameter`);
   }
@@ -72,7 +72,7 @@ test('person-taking tools all accept userId', async () => {
 
 test('search-taking tools describe the disambiguation contract', async () => {
   const { tools } = await client.listTools();
-  for (const name of ['visualize-identity', 'polyarchy-report']) {
+  for (const name of ['visualize-identity', 'polyarchy-report', 'polyarchy-explain-access']) {
     const tool = tools.find((t) => t.name === name);
     assert.match(tool.description, /userId/, `${name} description should point at userId re-call`);
   }
@@ -89,6 +89,16 @@ test('polyarchy-expand attribute without attr/value fails with guidance', async 
   const res = await call('polyarchy-expand', { nodeType: 'attribute' });
   assert.equal(res.isError, true);
   assert.match(textOf(res), /attr/);
+});
+
+test('polyarchy-explain-access requires a target and is callable by model and app', async () => {
+  const { tools } = await client.listTools();
+  const tool = tools.find((t) => t.name === 'polyarchy-explain-access');
+  assert.deepEqual(tool.inputSchema.required, ['target']);
+  assert.deepEqual(tool.inputSchema.properties.targetType.enum, ['group', 'role', 'app']);
+  assert.deepEqual(tool._meta?.ui?.visibility, ['model', 'app']);
+  const res = await call('polyarchy-explain-access', { userId: '00000000-0000-0000-0000-000000000001' });
+  assert.equal(res.isError, true, 'missing target is rejected before any Graph call');
 });
 
 // ---------- live Graph consistency (skipped without a persisted sign-in) ----------
@@ -205,4 +215,15 @@ test('get-auth-status reports mode and expiry', { skip: !LIVE }, async () => {
   assert.notEqual(res.isError, true, textOf(res));
   assert.ok(res.structuredContent.mode);
   assert.equal(typeof res.structuredContent.signedIn, 'boolean');
+});
+
+test('polyarchy-explain-access explains a group the user is in, with ids in the text', { skip: !LIVE }, async () => {
+  const groups = await call('polyarchy-expand', { nodeId: MIRIAM_UPN, nodeType: 'user', dimension: 'groups' });
+  const group = groups.structuredContent.nodes.find((n) => n.type === 'group');
+  assert.ok(group, 'expected at least one group');
+  const res = await call('polyarchy-explain-access', { search: MIRIAM_UPN, target: group.id });
+  assert.notEqual(res.isError, true, textOf(res));
+  assert.equal(res.structuredContent.explain, true);
+  assert.equal(res.structuredContent.verdict, 'granted');
+  assertTextStructuredParity(res, 'polyarchy-explain-access');
 });
