@@ -15,8 +15,8 @@ const ATTR_ROWS = [
 
 let panelEl, contentEl, actions = {};
 
-export function initPanel({ onFocus, onExpand, onClose, onNeedManager, onPickManager }) {
-  actions = { onFocus, onExpand, onNeedManager, onPickManager };
+export function initPanel({ onFocus, onExpand, onExplain, onClose, onNeedManager, onPickManager }) {
+  actions = { onFocus, onExpand, onExplain, onNeedManager, onPickManager };
   panelEl = document.getElementById('panel');
   contentEl = document.getElementById('panel-content');
   document.getElementById('panel-close').addEventListener('click', () => {
@@ -29,7 +29,11 @@ export function hidePanel() {
   panelEl.hidden = true;
 }
 
-export function showPanel(node, { isFocus }) {
+/**
+ * explainFor: the focused person's name when this node is something they could
+ * have access to (a group, role or app) — offers "Why does … have this?".
+ */
+export function showPanel(node, { isFocus, explainFor = null }) {
   contentEl.innerHTML = '';
 
   const head = document.createElement('div');
@@ -100,6 +104,14 @@ export function showPanel(node, { isFocus }) {
     expandBtn.addEventListener('click', () => actions.onExpand?.(node));
     btns.appendChild(expandBtn);
   }
+  if (explainFor && !isFocus) {
+    const whyBtn = document.createElement('button');
+    whyBtn.className = 'ghost';
+    whyBtn.textContent = `Why does ${explainFor} have this?`;
+    whyBtn.title = 'Find every path from them to this, through nested groups too';
+    whyBtn.addEventListener('click', () => actions.onExplain?.(node));
+    btns.appendChild(whyBtn);
+  }
   contentEl.appendChild(btns);
 
   if (node.type === 'user') {
@@ -145,6 +157,7 @@ export function showPanel(node, { isFocus }) {
       ['Kind', groupKindLabel(node.data)],
       ['Membership', node.data.groupTypes ? (isDynamicGroup(node.data) ? 'Dynamic' : 'Assigned') : null],
       ['Rule', node.data.membershipRule],
+      ['Rule state', node.data.membershipRuleProcessingState === 'Paused' ? 'Paused — membership is frozen' : null],
       ['Description', node.data.description]
     ];
     for (const [label, val] of rows) {

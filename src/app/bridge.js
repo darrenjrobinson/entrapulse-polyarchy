@@ -33,6 +33,11 @@ export function expand(args) {
   return call('polyarchy-expand', args);
 }
 
+/** Every path from a user to a group, role or app — see polyarchy-explain-access. */
+export function explainAccess(userId, target) {
+  return call('polyarchy-explain-access', { userId, target });
+}
+
 export async function searchUsers(term) {
   const { users } = await call('polyarchy-search', { term });
   return users ?? [];
