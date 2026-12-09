@@ -3,6 +3,7 @@
 // {nodes, edges} in the exact shape the app's store consumes.
 
 import { AuthManager } from './auth.js';
+import { findPaths, memberOfRuleSources } from './paths.js';
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 const MAX_RETRIES = 3;
@@ -38,6 +39,37 @@ export interface Delta {
   edges: GraphEdge[];
   message: string;
 }
+
+export type AccessTargetType = 'group' | 'role' | 'app';
+
+export interface AccessTarget {
+  id: string;
+  type: AccessTargetType;
+  label: string;
+  data?: Record<string, any>;
+}
+
+/** polyarchy-explain-access: how one user reaches one group, role or app. */
+export interface AccessExplanation extends Delta {
+  user: { id: string; label: string };
+  target: AccessTarget;
+  verdict: 'granted' | 'not-granted';
+  /** Each path as node ids, user first, target last; shortest first. */
+  paths: string[][];
+  /** One sentence per path, same order as paths. */
+  explanations: string[];
+  /** Caveats and insights that are not paths (nesting, rules, PIM). */
+  notes: string[];
+}
+
+const ODATA_TYPE: Record<string, AccessTargetType> = {
+  '#microsoft.graph.group': 'group',
+  '#microsoft.graph.directoryRole': 'role',
+  '#microsoft.graph.servicePrincipal': 'app'
+};
+
+/** The appRoleId Graph uses for "assigned, no specific app role". */
+const DEFAULT_ACCESS_ROLE = '00000000-0000-0000-0000-000000000000';
 
 function userNode(u: any): GraphNode {
   return { id: u.id, type: 'user', label: u.displayName ?? u.userPrincipalName ?? u.id, data: u };
@@ -458,6 +490,209 @@ export class GraphClient {
   async seed(userId: string): Promise<Delta & { focusId: string }> {
     const delta = await this.expandUserOrg(userId);
     return { ...delta, focusId: userId };
+  }
+
+  // ---------- explain access (polyarchy-explain-access) ----------
+
+  /** Every group and role the user belongs to, directly or through nesting. */
+  async getTransitiveMemberships(userId: string) {
+    const items = await this.getAll(`/users/${userId}/transitiveMemberOf?$select=${GROUP_FIELDS}`);
+    return {
+      groups: items.filter((o) => o['@odata.type'] === '#microsoft.graph.group'),
+      roles: items.filter((o) => o['@odata.type'] === '#microsoft.graph.directoryRole')
+    };
+  }
+
+  /** Ids of the groups and roles a group is itself a direct member of. */
+  async getGroupParents(groupId: string): Promise<string[]> {
+    const items = await this.getAll(`/groups/${groupId}/memberOf?$select=id`);
+    return items.map((o) => o.id);
+  }
+
+  async searchServicePrincipals(term: string): Promise<any[]> {
+    const q = encodeURIComponent(`"displayName:${term}"`);
+    const res = await this.gfetch(`/servicePrincipals?$search=${q}&$select=id,displayName,appId&$top=15`, {
+      advanced: true
+    });
+    return res?.value ?? [];
+  }
+
+  /** Activated directory roles whose name contains the term (the list is short, so match locally). */
+  async findDirectoryRoles(term: string): Promise<any[]> {
+    const roles = await this.getAll('/directoryRoles?$select=id,displayName,description,roleTemplateId');
+    const t = term.toLowerCase();
+    return roles.filter((r) => String(r.displayName ?? '').toLowerCase().includes(t));
+  }
+
+  /** Any directory object by id; null when it doesn't exist. */
+  getDirectoryObject(id: string) {
+    return this.gfetch(`/directoryObjects/${id}`, { tolerate404: true });
+  }
+
+  /** Principals holding a role tenant-wide (active assignments, not PIM-eligible). */
+  async getRolePrincipalIds(roleTemplateId: string): Promise<Set<string>> {
+    const filter = encodeURIComponent(`roleDefinitionId eq '${roleTemplateId}'`);
+    const items = await this.getAll(
+      `/roleManagement/directory/roleAssignments?$filter=${filter}&$select=principalId,directoryScopeId`
+    );
+    return new Set(items.filter((a) => (a.directoryScopeId ?? '/') === '/').map((a) => a.principalId));
+  }
+
+  /** appRoleId → display name for one app. */
+  async getAppRoleNames(spId: string): Promise<Map<string, string>> {
+    const sp = await this.gfetch(`/servicePrincipals/${spId}?$select=id,appRoles`, { tolerate404: true });
+    const names = new Map<string, string>([[DEFAULT_ACCESS_ROLE, 'Default access']]);
+    for (const r of sp?.appRoles ?? []) names.set(r.id, r.displayName ?? r.value ?? r.id);
+    return names;
+  }
+
+  /** Everyone and every group assigned to an app. */
+  getAppAssignees(spId: string): Promise<any[]> {
+    return this.getAll(
+      `/servicePrincipals/${spId}/appRoleAssignedTo?$select=principalId,principalType,principalDisplayName,appRoleId`
+    );
+  }
+
+  /**
+   * How userId reaches target: every path through direct and nested group
+   * membership, role-assignable groups and group app assignments, plus notes
+   * for the things a path can't show (nesting that grants nothing, rule-based
+   * membership, PIM).
+   */
+  async explainAccess(userId: string, target: AccessTarget): Promise<AccessExplanation> {
+    const [user, direct, transitive] = await Promise.all([
+      this.getUser(userId),
+      this.getMemberships(userId),
+      this.getTransitiveMemberships(userId)
+    ]);
+    const nodes = new Map<string, GraphNode>([[user.id, userNode(user)]]);
+    const edges = new Map<string, GraphEdge>();
+    const notes: string[] = [];
+    const found: { path: string[]; text: string }[] = [];
+
+    const groupInfo = new Map<string, any>();
+    for (const g of [...transitive.groups, ...direct.groups]) groupInfo.set(g.id, g);
+    const directGroupIds = new Set(direct.groups.map((g) => g.id));
+    const transitiveGroupIds = new Set(transitive.groups.map((g) => g.id));
+    const name = (id: string) =>
+      id === user.id ? user.displayName : id === target.id ? target.label : groupInfo.get(id)?.displayName ?? id;
+    const chain = (path: string[]) => path.map(name).join(' → ');
+
+    const targetNode: GraphNode =
+      target.type === 'group'
+        ? groupNode(groupInfo.get(target.id) ?? { id: target.id, displayName: target.label, ...target.data })
+        : target.type === 'role'
+          ? roleNode({ id: target.id, displayName: target.label, ...target.data })
+          : spNode({ id: target.id, displayName: target.label, ...target.data });
+    nodes.set(target.id, targetNode);
+
+    /** Draw a path: member → group edges, then the last hop by target type. */
+    const addPath = (path: string[], text: string) => {
+      for (let i = 1; i < path.length; i++) {
+        const [from, to] = [path[i - 1], path[i]];
+        if (to !== target.id) {
+          nodes.set(to, groupNode(groupInfo.get(to) ?? { id: to, displayName: to }));
+          edges.set(`${from}|memberOf|${to}`, edge(from, 'memberOf', to));
+        } else {
+          const kind = target.type === 'group' ? 'memberOf' : target.type === 'role' ? 'hasRole' : 'assignedApp';
+          edges.set(`${from}|${kind}|${to}`, edge(from, kind, to));
+        }
+      }
+      found.push({ path, text });
+    };
+
+    if (target.type === 'group') {
+      if (transitiveGroupIds.has(target.id)) {
+        const parentsOf = async (id: string) =>
+          id === user.id
+            ? [...directGroupIds]
+            : (await this.getGroupParents(id)).filter((p) => transitiveGroupIds.has(p));
+        for (const p of await findPaths(user.id, target.id, parentsOf)) {
+          addPath(p, p.length === 2 ? `Direct member of ${target.label}.` : `Member through nesting: ${chain(p)}.`);
+        }
+        if (!found.length) {
+          notes.push(`Entra lists ${user.displayName} as a nested member of ${target.label}, but the chain is too deep or too wide to trace here.`);
+        }
+      }
+    } else if (target.type === 'role') {
+      if (direct.roles.some((r) => r.id === target.id)) {
+        addPath([user.id, target.id], `Assigned ${target.label} directly.`);
+      }
+      const templateId = target.data?.roleTemplateId;
+      const roleGroups = direct.groups.filter((g) => g.isAssignableToRole);
+      if (templateId && roleGroups.length) {
+        const holders = await this.getRolePrincipalIds(templateId);
+        for (const g of roleGroups) {
+          if (!holders.has(g.id)) continue;
+          addPath([user.id, g.id, target.id], `Member of role-assignable group ${g.displayName}, which holds ${target.label}.`);
+        }
+      }
+      if (!found.length && transitive.roles.some((r) => r.id === target.id)) {
+        notes.push(`Entra lists ${user.displayName} as holding ${target.label}, but not through a direct assignment or a role-assignable group this tool can see.`);
+      }
+      notes.push('Only active role assignments are shown; PIM-eligible assignments are not included.');
+    } else {
+      const [assignments, roleNames, assignees] = await Promise.all([
+        this.getAppRoleAssignments(user.id),
+        this.getAppRoleNames(target.id),
+        this.getAppAssignees(target.id)
+      ]);
+      for (const a of assignments.filter((x: any) => x.resourceId === target.id)) {
+        const role = roleNames.get(a.appRoleId) ?? 'an app role';
+        if (viaGroup(a, user.id)) {
+          if (!groupInfo.has(a.principalId)) groupInfo.set(a.principalId, { id: a.principalId, displayName: a.principalDisplayName });
+          addPath([user.id, a.principalId, target.id], `Member of ${a.principalDisplayName}, which is assigned ${target.label} (${role}).`);
+        } else {
+          addPath([user.id, target.id], `Assigned ${target.label} directly (${role}).`);
+        }
+      }
+      // Entra gives an app assignment to a group's direct members only
+      for (const a of assignees) {
+        if (a.principalType !== 'Group' || directGroupIds.has(a.principalId) || !transitiveGroupIds.has(a.principalId)) continue;
+        notes.push(
+          `${user.displayName} is in ${a.principalDisplayName} only through nesting. ${a.principalDisplayName} is assigned ` +
+          `${target.label}, but Entra passes app assignments to a group's direct members only, so this grants nothing.`
+        );
+      }
+    }
+
+    // dynamic groups on a path: say which rule put the user there
+    for (const id of new Set(found.flatMap((f) => f.path))) {
+      const g = groupInfo.get(id);
+      if (!g || !(g.groupTypes ?? []).includes('DynamicMembership')) continue;
+      const sources = memberOfRuleSources(g.membershipRule).filter((s) => directGroupIds.has(s));
+      if (sources.length) {
+        const via = sources.map((s) => groupInfo.get(s)?.displayName ?? s).join(', ');
+        notes.push(
+          `${user.displayName} is in ${g.displayName} by rule: a direct member of ${via}, which the rule includes. ` +
+          `Rule-based (memberOf) groups update about twice a day, so recent changes may not show yet.`
+        );
+      }
+      if (g.membershipRuleProcessingState === 'Paused') {
+        notes.push(`${g.displayName}'s membership rule is paused, so its membership is frozen.`);
+      }
+    }
+
+    // shortest first across all the ways a path was found (stable for equal lengths)
+    found.sort((a, b) => a.path.length - b.path.length);
+    const paths = found.map((f) => f.path);
+    const verdict: AccessExplanation['verdict'] =
+      paths.length || notes.some((n) => n.startsWith(`Entra lists`)) ? 'granted' : 'not-granted';
+    const message =
+      verdict === 'granted'
+        ? `${user.displayName} → ${target.label}: ${paths.length} path${paths.length === 1 ? '' : 's'}`
+        : `${user.displayName} has no access to ${target.label} that Entra shows`;
+    return {
+      user: { id: user.id, label: user.displayName },
+      target,
+      verdict,
+      paths,
+      explanations: found.map((f) => f.text),
+      notes,
+      nodes: [...nodes.values()],
+      edges: [...edges.values()],
+      message
+    };
   }
 
   // ---------- structured report (polyarchy-report — semantic JSON, not nodes/edges) ----------

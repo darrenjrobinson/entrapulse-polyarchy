@@ -296,3 +296,127 @@ test('getMemberships selects the group fields the UI and explain-access need', a
     assert.ok(paths[0].includes(f), `selects ${f}`);
   }
 });
+
+// ---------- explainAccess ----------
+
+const G = '#microsoft.graph.group';
+const R = '#microsoft.graph.directoryRole';
+const grp = (id, displayName, extra = {}) => ({ '@odata.type': G, id, displayName, securityEnabled: true, ...extra });
+
+/** Route gfetch by path prefix, longest prefix first; unknown paths fail the test. */
+function routed(client, table) {
+  const keys = Object.keys(table).sort((a, b) => b.length - a.length);
+  client.gfetch = async (path) => {
+    const key = keys.find((k) => path.startsWith(k));
+    if (!key) throw new Error(`unexpected path ${path}`);
+    const v = table[key];
+    return typeof v === 'function' ? v(path) : v;
+  };
+}
+
+const USER = { '/users/u1?': { id: 'u1', displayName: 'Una' } };
+
+test('explainAccess traces a nested group chain and ignores side branches', async () => {
+  const client = stubClient();
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [grp('g1', 'Sales-EMEA'), grp('gx', 'Unrelated')] },
+    '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Sales-EMEA'), grp('gx', 'Unrelated'), grp('g2', 'Sales'), grp('g3', 'All-Sales')] },
+    '/groups/g1/memberOf': { value: [{ id: 'g2' }] },
+    '/groups/g2/memberOf': { value: [{ id: 'g3' }, { id: 'not-in-transitive-set' }] },
+    '/groups/gx/memberOf': { value: [] }
+  });
+  const r = await client.explainAccess('u1', { id: 'g3', type: 'group', label: 'All-Sales' });
+  assert.equal(r.verdict, 'granted');
+  assert.deepEqual(r.paths, [['u1', 'g1', 'g2', 'g3']]);
+  assert.equal(r.explanations[0], 'Member through nesting: Una → Sales-EMEA → Sales → All-Sales.');
+  assert.deepEqual(r.edges.map((e) => e.id).sort(), ['g1|memberOf|g2', 'g2|memberOf|g3', 'u1|memberOf|g1']);
+});
+
+test('explainAccess says not granted when the group is outside the transitive set', async () => {
+  const client = stubClient();
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [grp('g1', 'Sales-EMEA')] },
+    '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Sales-EMEA')] }
+  });
+  const r = await client.explainAccess('u1', { id: 'g9', type: 'group', label: 'Finance' });
+  assert.equal(r.verdict, 'not-granted');
+  assert.deepEqual(r.paths, []);
+  assert.match(r.message, /no access to Finance/);
+});
+
+test('explainAccess explains an app granted to a direct group, with the app role name', async () => {
+  const client = stubClient();
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [grp('g1', 'Sales')] },
+    '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Sales')] },
+    '/users/u1/appRoleAssignments': {
+      value: [{ resourceId: 'sp1', principalType: 'Group', principalId: 'g1', principalDisplayName: 'Sales', appRoleId: 'r-user' }]
+    },
+    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [{ id: 'r-user', displayName: 'User' }] },
+    '/servicePrincipals/sp1/appRoleAssignedTo': { value: [{ principalId: 'g1', principalType: 'Group', principalDisplayName: 'Sales' }] }
+  });
+  const r = await client.explainAccess('u1', { id: 'sp1', type: 'app', label: 'Salesforce' });
+  assert.equal(r.verdict, 'granted');
+  assert.deepEqual(r.paths, [['u1', 'g1', 'sp1']]);
+  assert.equal(r.explanations[0], 'Member of Sales, which is assigned Salesforce (User).');
+  assert.ok(r.edges.some((e) => e.id === 'g1|assignedApp|sp1'));
+  assert.deepEqual(r.notes, []);
+});
+
+test('explainAccess flags an app group the user reaches only through nesting', async () => {
+  const client = stubClient();
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [grp('g1', 'Sales-EMEA')] },
+    '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Sales-EMEA'), grp('g2', 'All-Sales')] },
+    '/users/u1/appRoleAssignments': { value: [] },
+    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [] },
+    '/servicePrincipals/sp1/appRoleAssignedTo': { value: [{ principalId: 'g2', principalType: 'Group', principalDisplayName: 'All-Sales' }] }
+  });
+  const r = await client.explainAccess('u1', { id: 'sp1', type: 'app', label: 'Salesforce' });
+  assert.equal(r.verdict, 'not-granted');
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0], /only through nesting.*direct members only/);
+});
+
+test('explainAccess finds a role held through a role-assignable group', async () => {
+  const client = stubClient();
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [grp('g1', 'Helpdesk Admins', { isAssignableToRole: true }), grp('g2', 'Sales')] },
+    '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Helpdesk Admins'), grp('g2', 'Sales'), { '@odata.type': R, id: 'role1', displayName: 'Helpdesk Administrator' }] },
+    '/roleManagement/directory/roleAssignments': (path) => {
+      assert.ok(path.includes(encodeURIComponent("roleDefinitionId eq 'tpl1'")));
+      return { value: [{ principalId: 'g1', directoryScopeId: '/' }, { principalId: 'someone-else', directoryScopeId: '/' }] };
+    }
+  });
+  const r = await client.explainAccess('u1', {
+    id: 'role1', type: 'role', label: 'Helpdesk Administrator', data: { roleTemplateId: 'tpl1' }
+  });
+  assert.deepEqual(r.paths, [['u1', 'g1', 'role1']]);
+  assert.ok(r.edges.some((e) => e.id === 'g1|hasRole|role1'));
+  assert.ok(r.notes.some((n) => /PIM-eligible/.test(n)));
+});
+
+test('explainAccess names the source group behind a memberOf rule', async () => {
+  const SRC = 'aaaaaaaa-0000-1111-2222-bbbbbbbbbbbb';
+  const client = stubClient();
+  const dyn = grp('dyn', 'Sales-All', {
+    groupTypes: ['DynamicMembership'],
+    membershipRule: `user.memberOf -any (group.objectId -in ['${SRC}'])`,
+    membershipRuleProcessingState: 'Paused'
+  });
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [dyn, grp(SRC, 'Sales-EMEA')] },
+    '/users/u1/transitiveMemberOf': { value: [dyn, grp(SRC, 'Sales-EMEA')] },
+    '/groups/': { value: [] }
+  });
+  const r = await client.explainAccess('u1', { id: 'dyn', type: 'group', label: 'Sales-All' });
+  assert.deepEqual(r.paths, [['u1', 'dyn']]);
+  assert.ok(r.notes.some((n) => /by rule: a direct member of Sales-EMEA/.test(n)), r.notes.join(' | '));
+  assert.ok(r.notes.some((n) => /rule is paused/.test(n)));
+});
