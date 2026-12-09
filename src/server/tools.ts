@@ -2,7 +2,9 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { registerAppTool } from '@modelcontextprotocol/ext-apps/server';
 import { AuthManager } from './auth.js';
-import { GraphClient, reportGroup, type Delta } from './graph.js';
+import {
+  GraphClient, reportGroup, type AccessExplanation, type AccessTarget, type AccessTargetType, type Delta
+} from './graph.js';
 
 export const RESOURCE_URI = 'ui://entrapulse-polyarchy/mcp-app.html';
 
@@ -105,6 +107,75 @@ async function resolveUser(
       { ...extra, ambiguous: true, candidates: hits.map(candidateFields) }
     )
   };
+}
+
+const TARGET_TYPES: Record<string, AccessTargetType> = {
+  '#microsoft.graph.group': 'group',
+  '#microsoft.graph.directoryRole': 'role',
+  '#microsoft.graph.servicePrincipal': 'app'
+};
+
+/** Resolve an explain-access target (object id or name) to one group, role or app.
+ *  As with resolveUser, an unresolvable or ambiguous target comes back as the
+ *  response to return as-is. */
+async function resolveAccessTarget(
+  graph: GraphClient,
+  target: string,
+  targetType: AccessTargetType | undefined
+): Promise<{ target?: AccessTarget; response?: any }> {
+  if (GUID.test(target)) {
+    const obj = await graph.getDirectoryObject(target);
+    if (!obj) return { response: fail(new Error(`No directory object has id ${target}.`)) };
+    const type = TARGET_TYPES[obj['@odata.type']];
+    if (!type) {
+      return { response: fail(new Error(
+        `${target} is a ${String(obj['@odata.type']).replace('#microsoft.graph.', '')}; ` +
+        'polyarchy-explain-access works on groups, directory roles and apps (service principals).'
+      )) };
+    }
+    return { target: { id: obj.id, type, label: obj.displayName ?? obj.id, data: obj } };
+  }
+
+  const want = (t: AccessTargetType) => !targetType || targetType === t;
+  const searches = await Promise.allSettled([
+    want('group') ? graph.searchGroups(target) : Promise.resolve([]),
+    want('role') ? graph.findDirectoryRoles(target) : Promise.resolve([]),
+    want('app') ? graph.searchServicePrincipals(target) : Promise.resolve([])
+  ]);
+  // one missing permission (say, apps) must not hide matches from the others
+  if (searches.every((s) => s.status === 'rejected')) throw (searches[0] as PromiseRejectedResult).reason;
+  const [groups, roles, apps] = searches.map((s) => (s.status === 'fulfilled' ? s.value : []));
+  const hits: AccessTarget[] = [
+    ...groups.map((g: any) => ({ id: g.id, type: 'group' as const, label: g.displayName, data: g })),
+    ...roles.map((r: any) => ({ id: r.id, type: 'role' as const, label: r.displayName, data: r })),
+    ...apps.map((a: any) => ({ id: a.id, type: 'app' as const, label: a.displayName, data: a }))
+  ];
+  const kinds = targetType ?? 'group, role or app';
+  if (!hits.length) return { response: fail(new Error(`No ${kinds} matched "${target}".`)) };
+  const t = target.toLowerCase();
+  const exact = hits.filter((h) => h.label?.toLowerCase() === t);
+  const pick = hits.length === 1 ? hits[0] : exact.length === 1 ? exact[0] : null;
+  if (pick) return { target: pick };
+  const candidates = hits.map(({ id, type, label }) => ({ id, type, label }));
+  return {
+    response: ok(
+      `${hits.length} matches for "${target}". Ask the user which one they mean, then call ` +
+      `polyarchy-explain-access again with target set to its id.\n` +
+      candidates.map((c) => `- ${c.label} — ${c.type} — ${c.id}`).join('\n'),
+      { ambiguous: true, candidates }
+    )
+  };
+}
+
+/** Explanation rendered for the text block: verdict, numbered paths, notes, then the delta. */
+function explanationText(r: AccessExplanation) {
+  const head = `Explain access: ${r.user.label} → ${r.target.label} (${r.target.type}, ${r.target.id})`;
+  const verdict = r.verdict === 'granted'
+    ? `Verdict: granted, ${r.paths.length} path${r.paths.length === 1 ? '' : 's'}`
+    : 'Verdict: no access that Entra shows';
+  const paths = r.paths.map((p, i) => `${i + 1}. ${r.explanations[i]}\n   ${p.join(' → ')}`).join('\n');
+  const notes = r.notes.length ? `Notes:\n${r.notes.map((n) => `- ${n}`).join('\n')}` : '';
+  return [head, verdict, paths, notes, deltaText(r)].filter(Boolean).join('\n\n');
 }
 
 export function registerTools(
@@ -307,6 +378,58 @@ export function registerTools(
           '```json\n' + JSON.stringify(report, null, 2) + '\n```',
           report
         );
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  // ---------- explain access (model and app) ----------
+
+  registerAppTool(
+    server,
+    'polyarchy-explain-access',
+    {
+      title: 'Explain access',
+      description:
+        'Explain why a user has access to a group, directory role or app: every path through direct ' +
+        'and nested group membership, role-assignable groups and group app assignments, one sentence ' +
+        'per path, plus notes for what a path cannot show (nested membership that grants an app ' +
+        'nothing, rule-based "memberOf" dynamic groups, PIM-eligible roles not included). If the ' +
+        'polyarchy is open it highlights the paths on the canvas. Use for questions like "why does ' +
+        'Alice have access to Salesforce?" or "how is Bob a Global Administrator?". target is a name ' +
+        'or object id; ambiguous names (of the user or the target) return candidates, so re-call with ' +
+        'userId or the target id. With no person argument it explains the signed-in user.',
+      inputSchema: z.object({
+        search: z.string().optional().describe('Name or UPN of the person'),
+        userId: z.string().optional().describe("The person's exact Entra object id"),
+        target: z.string().min(2).describe('Group, directory role or app: a name or an object id'),
+        targetType: z
+          .enum(['group', 'role', 'app'])
+          .optional()
+          .describe('Restrict the target search to one kind when the name is ambiguous')
+      }),
+      _meta: uiMeta(['model', 'app'], false)
+    },
+    async ({ search, userId, target, targetType }: {
+      search?: string; userId?: string; target: string; targetType?: AccessTargetType;
+    }) => {
+      try {
+        const resolved = await resolveUser(graph, 'polyarchy-explain-access', search, userId);
+        if (resolved.response) return resolved.response;
+        let id = resolved.id ?? null;
+        if (!id) {
+          if (auth.isAppOnly) {
+            return fail(new Error(
+              'App-only auth has no signed-in user — call polyarchy-explain-access with a search or userId argument.'
+            ));
+          }
+          id = (await graph.getMe()).id;
+        }
+        const t = await resolveAccessTarget(graph, target, targetType);
+        if (t.response) return t.response;
+        const result = await graph.explainAccess(id!, t.target!);
+        return ok(explanationText(result), { explain: true, ...result });
       } catch (err) {
         return fail(err);
       }
