@@ -23,7 +23,13 @@ Ask your assistant *"show me the identity polyarchy around Rebecca"* and explore
   common defaults (department, office, city…) or type ahead into the full Graph
   attribute catalog, including nested paths like
   `onPremisesExtensionAttributes/extensionAttribute9`
-- **Access** — directory roles and app assignments
+- **Access** — directory roles and app assignments. An app granted to a group is
+  drawn person → group → app, so you can see which membership brought it
+
+Ask **why** someone has something and the polyarchy answers: *"Why does Ada have
+access to Payroll?"* finds every path from the person to the group, role or app,
+through nested groups too, and lights those paths up on the canvas (see
+[Explain access](#explain-access)).
 
 Prefer data over pictures? `polyarchy-report` returns the same relationships as
 structured JSON — manager chain, group memberships with type and assigned/dynamic,
@@ -54,8 +60,16 @@ roles, app assignments — for the assistant to reason over, no UI required.
   the knots.
 - **Keyboard:** Tab moves through the nodes. On a selected node, Enter or Space opens
   its profile and **F makes it the focus**, the keyboard equivalent of double-click
-  (F is not Fit). **R** redistributes from anywhere on the graph. Shortcuts only act
+  (F is not Fit). **R** redistributes from anywhere on the graph, and **Esc** clears explained paths. Shortcuts only act
   while the graph has focus, never while you're typing or on the toolbar.
+- **Why does ‹focus› have this?** (profile panel, on a group, role or app while a
+  person is the focus) explains how they reach it: the paths light up and everything
+  else fades. **Esc** (with the graph focused), a click on empty canvas, or Reset
+  clears the paths.
+- **Export** (toolbar) saves the whole graph, not just the visible part, as a PNG and
+  as JSON (`polyarchy-<focus>-<date>`), ready for a ticket or an access review. Lit-up
+  explain paths come out as shown, and the JSON carries them with their notes. Shown
+  only on hosts that support file downloads.
 - **Legend** checkboxes filter relationship kinds and object types in place.
 - **Search** follows the view: on the Groups tab it searches groups (showing type and
   assigned/dynamic), everywhere else people. Picking a group makes it the focus and fans
@@ -71,8 +85,30 @@ the colour of the relationship that connects them — matching their edges — f
 distance so the hop cue survives. Membership of a **dynamic group** is drawn dashed,
 and a group's profile panel shows its kind (Microsoft 365, security, mail-enabled security or distribution list),
 whether membership is assigned or dynamic, and the membership rule. Zoomed out, labels
-give way to the shapes, except for the focus and the selected node. Light and dark
+give way to the shapes, except for the focus, the selected node and any explained path. Light and dark
 theme follow your MCP client.
+
+## Explain access
+
+`polyarchy-explain-access` takes a person and a target (a group, directory role or
+app, by name or object id) and returns a verdict, every path from one to the other,
+shortest first, and the notes an admin needs to act on it:
+
+- **Groups:** every chain of nested memberships that leads to the group, not just
+  the fact that the person is in it.
+- **Roles:** a role held directly, or through a role-assignable group. Only active
+  assignments are shown; PIM-eligible ones aren't until they're activated.
+- **Apps:** the assignment made to the person or to one of their groups, with the
+  app role's name. Entra passes an app assignment on to a group's **direct members
+  only**, so when the person reaches an assigned group only through nesting, the
+  notes say so, the case behind many "but they're in the group!" tickets.
+- **Dynamic groups:** when a rule-based group on a path uses the `memberOf` operator,
+  the notes name the source group that put the person there, remind you that such
+  rules update about twice a day, and flag a rule that's been paused.
+
+The assistant gets the paths as text (each step with its object id) and as
+structured data; the app opens on the person with the paths lit up. Ambiguous names
+return the candidates instead of guessing, the same as `visualize-identity`.
 
 ## Install (Claude Desktop example)
 
@@ -129,8 +165,8 @@ persistence; `POLYARCHY_AUTH_RECORD=<path>` relocates the persisted sign-in reco
 |---|---|
 | `User.Read.All` | org hierarchy, search, attribute pivots |
 | `Group.Read.All` | group memberships and members |
-| `RoleManagement.Read.Directory` | directory roles |
-| `Application.Read.All` | app assignments |
+| `RoleManagement.Read.Directory` | directory roles, and roles granted through groups (explain access) |
+| `Application.Read.All` | app assignments, and finding apps by name (explain access) |
 
 The default first-party client typically has broad delegated consent already. Missing
 consent shows up as a clear 403 message naming the scope — ask your assistant to run
@@ -201,6 +237,7 @@ filter.
 | `polyarchy-expand` | Relationships for one node as a nodes/edges delta (org/groups/access/attributes; group/role members; attribute cohorts — `attr` accepts nested paths). The full delta — every node with object id, and group type / assigned-vs-dynamic for groups — is returned to the caller; it does not redraw an already-open canvas (the UI fetches its own data on interaction) |
 | `polyarchy-search` | Find people by name/UPN (default), or groups by name/mail with `scope: "groups"` — returns each match with its object id, plus UPN and title/department for people or group type and assigned/dynamic for groups |
 | `polyarchy-report` | Structured JSON report of a user's relationships, no UI needed: full manager chain + direct reports, group memberships (with group type and assigned/dynamic), directory roles, app assignments, core attributes — pick `dimensions` or take `all` |
+| `polyarchy-explain-access` | Why a person has access to a group, role or app: `{target}` by name or object id (`targetType` narrows the search), with the person from `search` / `userId`, or you. Returns the verdict, every path shortest first, and notes on nesting, rule-based groups and PIM; opens the canvas with the paths lit up |
 | `set-access-token` / `get-auth-status` | Token passthrough + auth diagnostics |
 
 (`get-photo`, `get-app-logo` and `get-manager` also exist but are visible only to the app UI, not the model. They give user and Microsoft 365 group nodes their photos and application nodes their logos.)
