@@ -197,6 +197,27 @@ function applyExplain(r) {
   tellModel();
 }
 
+/** Panel "Why does … have this?": explain the focused person's access to node. */
+async function explainNode(node) {
+  const focus = store.getNode(store.getFocusId());
+  if (focus?.type !== 'user') return;
+  setStatus(`Finding how ${focus.label} reaches ${node.label}…`);
+  try {
+    applyExplain(await bridge.explainAccess(focus.id, node.id));
+  } catch (err) {
+    console.error(err);
+    setStatus(err.message, true);
+  }
+}
+
+/** Panel options for node: whether it's the focus, and whom "Why does … have this?" asks about. */
+function panelOptions(node) {
+  const focusId = store.getFocusId();
+  const focus = store.getNode(focusId);
+  const explainable = focus?.type === 'user' && ['group', 'role', 'servicePrincipal'].includes(node.type);
+  return { isFocus: node.id === focusId, explainFor: explainable ? focus.label : null };
+}
+
 function clearExplain() {
   lastExplain = null;
   if (!store.clearHighlight()) return false;
@@ -298,7 +319,7 @@ function onStoreChange(snapshot) {
 
   const sel = snapshot.nodes.find((n) => n.id === snapshot.selectedId);
   if (sel && !$('panel').hidden) {
-    showPanel(sel, { isFocus: sel.id === snapshot.focusId });
+    showPanel(sel, panelOptions(sel));
   }
 }
 
@@ -316,7 +337,7 @@ function initUi() {
   initCanvas($('canvas'), {
     onNodeClick: (node) => {
       store.setSelected(node.id);
-      showPanel(node, { isFocus: node.id === store.getFocusId() });
+      showPanel(node, panelOptions(node));
     },
     onNodeDblClick: (node) => flipContext(node),
     onBackgroundClick: () => {
@@ -330,6 +351,7 @@ function initUi() {
   initPanel({
     onFocus: (node) => flipContext(node),
     onExpand: (node) => expandNode(node),
+    onExplain: (node) => explainNode(node),
     onClose: () => store.setSelected(null),
     onNeedManager: (node) => resolveManager(node),
     onPickManager: (mgr) => loadUserAndFocus(mgr)
