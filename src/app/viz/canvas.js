@@ -37,6 +37,7 @@ let fitPending = false; // a structural change happened; fit once the layout set
 let fitAlways = false; // set by redistribute(): frame the new layout even when it already fits
 let currentFilters = { edgeKinds: new Set(), nodeTypes: new Set() }; // sets = hidden
 let hoverId = null;
+let highlight = null; // explain-access paths from the snapshot: { nodeIds, edgeIds } or null
 let dragging = false;
 
 const idOf = (endpoint) => (typeof endpoint === 'object' ? endpoint.id : endpoint);
@@ -304,6 +305,22 @@ function applyHover() {
 }
 
 /**
+ * Explain-access paths: everything off the paths fades, path edges thicken.
+ * Its own classes again, so it composes with the legend filter and hover.
+ */
+function applyHighlight() {
+  const on = highlight !== null;
+  nodeLayer
+    .selectAll('g.node')
+    .classed('on-path', (d) => on && highlight.nodeIds.has(d.id))
+    .classed('dim-path', (d) => on && !highlight.nodeIds.has(d.id));
+  edgeLayer
+    .selectAll('line')
+    .classed('path', (d) => on && highlight.edgeIds.has(d.id))
+    .classed('dim-path', (d) => on && !highlight.edgeIds.has(d.id));
+}
+
+/**
  * Run fn, then hand keyboard focus back if fn moved the focused element.
  * Moving a focused element in the DOM drops focus to <body>, and the canvas
  * moves nodes all the time: raise() puts the focus/selection/hovered node on
@@ -467,6 +484,8 @@ function draw(snapshot) {
   applyFilters();
   if (hoverId && !nodes.some((n) => n.id === hoverId)) hoverId = null; // hovered node left the canvas
   applyHover();
+  highlight = snapshot.highlight ?? null;
+  applyHighlight();
 }
 
 /**

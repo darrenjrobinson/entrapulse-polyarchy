@@ -62,6 +62,9 @@ function mergeDelta(delta) {
 
 // ---------- model context ----------
 
+// what the canvas is lighting up, so the model can talk about it
+let lastExplain = null;
+
 function tellModel() {
   try {
     const snap = store.snapshot();
@@ -71,7 +74,8 @@ function tellModel() {
         view: getView(),
         focus: focus ? { id: focus.id, type: focus.type, label: focus.label } : null,
         nodes: snap.nodes.length,
-        edges: snap.edges.length
+        edges: snap.edges.length,
+        explain: lastExplain
       }
     });
   } catch {
@@ -148,6 +152,59 @@ async function expandNode(node) {
   }
 }
 
+// ---------- explain access ----------
+
+const idOf = (endpoint) => (typeof endpoint === 'object' ? endpoint.id : endpoint);
+
+/** Node and edge ids along the explained paths; with no path, just the two ends. */
+function pathHighlight(r, edges) {
+  const paths = r.paths ?? [];
+  const nodeIds = new Set(paths.length ? paths.flat() : [r.user?.id, r.target?.id].filter(Boolean));
+  const steps = new Set();
+  for (const p of paths) {
+    for (let i = 1; i < p.length; i++) steps.add(`${p[i - 1]}|${p[i]}`).add(`${p[i]}|${p[i - 1]}`);
+  }
+  const edgeIds = new Set(
+    edges.filter((e) => steps.has(`${idOf(e.source)}|${idOf(e.target)}`)).map((e) => e.id)
+  );
+  return { nodeIds, edgeIds };
+}
+
+/** Show an explain-access result: merge its paths, light them up, frame them. */
+function applyExplain(r) {
+  const fresh = !store.getFocusId();
+  if (fresh) {
+    $('welcome').hidden = true;
+    claimSpace();
+  }
+  mergeDelta(r);
+  if (fresh && r.user?.id) store.setFocus(r.user.id);
+  store.computeHops(store.getFocusId());
+  store.setHighlight(pathHighlight(r, store.snapshot().edges)); // notifies
+  lastExplain = {
+    user: r.user?.label,
+    target: r.target?.label,
+    verdict: r.verdict,
+    paths: r.paths?.length ?? 0
+  };
+  const n = r.paths?.length ?? 0;
+  setStatus(
+    r.verdict === 'granted' && n
+      ? `Showing ${n} access path${n === 1 ? '' : 's'} · Esc to clear`
+      : `${r.message ?? 'No access found'} · Esc to clear`
+  );
+  setTimeout(() => fitToView(), 600); // once the new nodes have found their places
+  tellModel();
+}
+
+function clearExplain() {
+  lastExplain = null;
+  if (!store.clearHighlight()) return false;
+  setStatus('Paths cleared');
+  tellModel();
+  return true;
+}
+
 /** Context flip: new focus, recompute hops, recolor, glide to center. */
 function flipContext(node) {
   store.setFocus(node.id);
@@ -209,6 +266,7 @@ async function loadGroupAndFocus(g) {
 }
 
 function resetCanvas() {
+  lastExplain = null;
   store.resetCanvas();
   hidePanel();
   $('welcome-msg').textContent =
@@ -264,6 +322,7 @@ function initUi() {
     onBackgroundClick: () => {
       store.setSelected(null);
       hidePanel();
+      clearExplain();
     },
     neighbors: (id) => store.neighbors(id).map((n) => n.id)
   });
@@ -286,10 +345,14 @@ function initUi() {
   });
   $('fit-btn').addEventListener('click', () => fitToView());
   $('redistribute-btn').addEventListener('click', redistributeNow);
-  // R redistributes only while the graph itself has keyboard focus (the canvas,
+  // R redistributes and Esc clears explained paths only while the graph itself has keyboard focus (the canvas,
   // or a node in it), never from the toolbar, panel or search: a stray "r"
   // from speech input elsewhere must not re-lay out the graph (WCAG 2.1.4)
   $('canvas').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (clearExplain()) e.preventDefault();
+      return;
+    }
     if ((e.key !== 'r' && e.key !== 'R') || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
     redistributeNow();
@@ -409,7 +472,9 @@ bridge.setApp(app);
 app.ontoolresult = (params) => {
   const sc = params?.structuredContent;
   if (!sc) return;
-  if (sc.polyarchy === 'opened' && sc.focusId) {
+  if (sc.explain) {
+    applyExplain(sc); // explain-access opened the app, or ran while it was open
+  } else if (sc.polyarchy === 'opened' && sc.focusId) {
     $('welcome').hidden = true;
     claimSpace(); // fullscreen where supported, a tall inline frame otherwise
     mergeDelta(sc);

@@ -395,8 +395,9 @@ export function registerTools(
         'Explain why a user has access to a group, directory role or app: every path through direct ' +
         'and nested group membership, role-assignable groups and group app assignments, one sentence ' +
         'per path, plus notes for what a path cannot show (nested membership that grants an app ' +
-        'nothing, rule-based "memberOf" dynamic groups, PIM-eligible roles not included). If the ' +
-        'polyarchy is open it highlights the paths on the canvas. Use for questions like "why does ' +
+        'nothing, rule-based "memberOf" dynamic groups, PIM-eligible roles not included). In hosts ' +
+        'that render MCP Apps it opens the polyarchy focused on the person with the paths lit up. ' +
+        'Use for questions like "why does ' +
         'Alice have access to Salesforce?" or "how is Bob a Global Administrator?". target is a name ' +
         'or object id; ambiguous names (of the user or the target) return candidates, so re-call with ' +
         'userId or the target id. With no person argument it explains the signed-in user.',
@@ -409,7 +410,7 @@ export function registerTools(
           .optional()
           .describe('Restrict the target search to one kind when the name is ambiguous')
       }),
-      _meta: uiMeta(['model', 'app'], false)
+      _meta: uiMeta(['model', 'app'], hasUi)
     },
     async ({ search, userId, target, targetType }: {
       search?: string; userId?: string; target: string; targetType?: AccessTargetType;
