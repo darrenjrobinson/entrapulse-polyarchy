@@ -265,13 +265,18 @@ button.ghost:disabled { opacity: 0.35; cursor: default; }
   user-select: none;
 }
 .node.focus text, .node.selected text { fill: var(--text); font-weight: 600; }
-/* semantic zoom: far out, labels would be a smear — keep only the focus and selection */
-.zoomed-out .node:not(.focus):not(.selected) .node-label { display: none; }
+/* semantic zoom: far out, labels would be a smear — keep only the focus, selection and explained paths */
+.zoomed-out .node:not(.focus):not(.selected):not(.on-path) .node-label { display: none; }
 
 .edge { stroke-opacity: 0.55; }
 .edge.dim, .edge.dim-hover { stroke-opacity: 0.08; }
 .node.dim, .node.dim-hover { opacity: 0.15; }
 .node.hover text { fill: var(--text); }
+/* explain-access paths */
+.edge.dim-path { stroke-opacity: 0.06; }
+.node.dim-path { opacity: 0.12; }
+.edge.path { stroke-opacity: 1; stroke-width: 3.5px; }
+.node.on-path text { fill: var(--text); font-weight: 600; }
 
 /* ---------- Welcome ---------- */
 

@@ -14,6 +14,8 @@ const adjacency = new Map(); // id -> Set<neighborId> (displayed)
 
 let focusId = null;
 let selectedId = null;
+// explain-access paths: { nodeIds: Set, edgeIds: Set, label } or null
+let highlight = null;
 const listeners = new Set();
 
 export function subscribe(fn) {
@@ -31,7 +33,8 @@ export function snapshot() {
     nodes: [...nodes.values()],
     edges: [...edges.values()],
     focusId,
-    selectedId
+    selectedId,
+    highlight
   };
 }
 
@@ -95,6 +98,7 @@ export function resetCanvas() {
   adjacency.clear();
   focusId = null;
   selectedId = null;
+  highlight = null;
   notify();
 }
 
@@ -181,6 +185,24 @@ export function getSelectedId() {
   return selectedId;
 }
 
+/** Light up a set of nodes and edges (explain-access paths); everything else fades. */
+export function setHighlight(h) {
+  highlight = h && h.nodeIds?.size ? h : null;
+  notify();
+}
+
+/** Drop the highlight; returns whether there was one. */
+export function clearHighlight() {
+  if (!highlight) return false;
+  highlight = null;
+  notify();
+  return true;
+}
+
+export function getHighlight() {
+  return highlight;
+}
+
 export function maxHop() {
   let max = 0;
   for (const n of nodes.values()) {
@@ -198,5 +220,6 @@ export function clear() {
   adjacency.clear();
   focusId = null;
   selectedId = null;
+  highlight = null;
   notify();
 }
