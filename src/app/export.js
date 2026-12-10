@@ -81,6 +81,9 @@ export async function exportPng(frame, { background, scale = 2 } = {}) {
     const live = svg.querySelectorAll('*');
     const copies = clone.querySelectorAll('*');
     for (let i = 0; i < live.length; i++) {
+      // icon definitions inherit their paint from each <use> that draws them;
+      // inlining the definitions' own computed (default black) fill would override it
+      if (live[i].closest('defs')) continue;
       const cs = getComputedStyle(live[i]);
       const style = INLINE_PROPS.map((p) => `${p}:${cs.getPropertyValue(p)}`).join(';');
       copies[i].setAttribute('style', style);
