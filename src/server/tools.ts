@@ -109,12 +109,6 @@ async function resolveUser(
   };
 }
 
-const TARGET_TYPES: Record<string, AccessTargetType> = {
-  '#microsoft.graph.group': 'group',
-  '#microsoft.graph.directoryRole': 'role',
-  '#microsoft.graph.servicePrincipal': 'app'
-};
-
 /** Resolve an explain-access target (object id or name) to one group, role or app.
  *  As with resolveUser, an unresolvable or ambiguous target comes back as the
  *  response to return as-is. */
@@ -123,17 +117,15 @@ async function resolveAccessTarget(
   target: string,
   targetType: AccessTargetType | undefined
 ): Promise<{ target?: AccessTarget; response?: any }> {
+  const kinds = targetType ?? 'group, directory role or app';
   if (GUID.test(target)) {
-    const obj = await graph.getDirectoryObject(target);
-    if (!obj) return { response: fail(new Error(`No directory object has id ${target}.`)) };
-    const type = TARGET_TYPES[obj['@odata.type']];
-    if (!type) {
+    const found = await graph.getAccessTargetById(target, targetType);
+    if (!found) {
       return { response: fail(new Error(
-        `${target} is a ${String(obj['@odata.type']).replace('#microsoft.graph.', '')}; ` +
-        'polyarchy-explain-access works on groups, directory roles and apps (service principals).'
+        `No ${kinds} has id ${target}. polyarchy-explain-access works on groups, directory roles and apps (service principals).`
       )) };
     }
-    return { target: { id: obj.id, type, label: obj.displayName ?? obj.id, data: obj } };
+    return { target: found };
   }
 
   const want = (t: AccessTargetType) => !targetType || targetType === t;
@@ -142,16 +134,19 @@ async function resolveAccessTarget(
     want('role') ? graph.findDirectoryRoles(target) : Promise.resolve([]),
     want('app') ? graph.searchServicePrincipals(target) : Promise.resolve([])
   ]);
-  // one missing permission (say, apps) must not hide matches from the others
-  if (searches.every((s) => s.status === 'rejected')) throw (searches[0] as PromiseRejectedResult).reason;
   const [groups, roles, apps] = searches.map((s) => (s.status === 'fulfilled' ? s.value : []));
   const hits: AccessTarget[] = [
     ...groups.map((g: any) => ({ id: g.id, type: 'group' as const, label: g.displayName, data: g })),
     ...roles.map((r: any) => ({ id: r.id, type: 'role' as const, label: r.displayName, data: r })),
     ...apps.map((a: any) => ({ id: a.id, type: 'app' as const, label: a.displayName, data: a }))
   ];
-  const kinds = targetType ?? 'group, role or app';
-  if (!hits.length) return { response: fail(new Error(`No ${kinds} matched "${target}".`)) };
+  if (!hits.length) {
+    // one failed search (say, a missing permission) must not hide matches from
+    // the others, but with no matches at all its error is the real answer
+    const failed = searches.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
+    return { response: fail(new Error(`No ${kinds} matched "${target}".`)) };
+  }
   const t = target.toLowerCase();
   const exact = hits.filter((h) => h.label?.toLowerCase() === t);
   const pick = hits.length === 1 ? hits[0] : exact.length === 1 ? exact[0] : null;
@@ -172,7 +167,9 @@ function explanationText(r: AccessExplanation) {
   const head = `Explain access: ${r.user.label} → ${r.target.label} (${r.target.type}, ${r.target.id})`;
   const verdict = r.verdict === 'granted'
     ? `Verdict: granted, ${r.paths.length} path${r.paths.length === 1 ? '' : 's'}`
-    : 'Verdict: no access that Entra shows';
+    : r.verdict === 'not-required'
+      ? "Verdict: no assignment, but the app doesn't require one (see notes)"
+      : 'Verdict: no access that Entra shows';
   const paths = r.paths.map((p, i) => `${i + 1}. ${r.explanations[i]}\n   ${p.join(' → ')}`).join('\n');
   const notes = r.notes.length ? `Notes:\n${r.notes.map((n) => `- ${n}`).join('\n')}` : '';
   return [head, verdict, paths, notes, deltaText(r)].filter(Boolean).join('\n\n');

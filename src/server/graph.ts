@@ -11,6 +11,10 @@ const MAX_RETRIES = 3;
 const BATCH_SIZE = 20;
 /** $batch calls in flight at once while fetching many photos. */
 const BATCH_CONCURRENCY = 4;
+/** Pages of an app's assignees read in full before switching to per-principal lookups. */
+const APP_ASSIGNEE_PAGES = 10;
+/** Per-principal assignment lookups in flight at once. */
+const PRINCIPAL_CONCURRENCY = 6;
 /** App logos fetched at once: each is a Graph read or two plus a CDN download. */
 const LOGO_CONCURRENCY = 6;
 
@@ -21,6 +25,8 @@ export const USER_FIELDS = [
 ].join(',');
 
 const SELECT = `$select=${USER_FIELDS}`;
+/** Service principal fields an explain-access target carries. */
+const SP_TARGET_FIELDS = 'id,displayName,appId,appRoleAssignmentRequired';
 const GROUP_FIELDS = [
   'id', 'displayName', 'description', 'groupTypes', 'mailEnabled', 'securityEnabled',
   'membershipRule', 'membershipRuleProcessingState', 'isAssignableToRole'
@@ -59,7 +65,8 @@ export interface AccessTarget {
 export interface AccessExplanation extends Delta {
   user: { id: string; label: string };
   target: AccessTarget;
-  verdict: 'granted' | 'not-granted';
+  /** not-required: no assignment, but the app doesn't require one to sign in. */
+  verdict: 'granted' | 'not-granted' | 'not-required';
   /** Each path as node ids, user first, target last; shortest first. */
   paths: string[][];
   /** One sentence per path, same order as paths. */
@@ -600,7 +607,7 @@ export class GraphClient {
 
   async searchServicePrincipals(term: string): Promise<any[]> {
     const q = encodeURIComponent(`"displayName:${term}"`);
-    const res = await this.gfetch(`/servicePrincipals?$search=${q}&$select=id,displayName,appId&$top=15`, {
+    const res = await this.gfetch(`/servicePrincipals?$search=${q}&$select=${SP_TARGET_FIELDS}&$top=15`, {
       advanced: true
     });
     return res?.value ?? [];
@@ -613,33 +620,103 @@ export class GraphClient {
     return roles.filter((r) => String(r.displayName ?? '').toLowerCase().includes(t));
   }
 
-  /** Any directory object by id; null when it doesn't exist. */
-  getDirectoryObject(id: string) {
-    return this.gfetch(`/directoryObjects/${id}`, { tolerate404: true });
+  /**
+   * An explain-access target by object id, through the typed endpoints the
+   * documented scopes already cover (/directoryObjects would need
+   * Directory.Read.All). type narrows the lookup when the caller knows it.
+   * Null when nothing matches; a lookup error surfaces only if no other
+   * lookup found the object.
+   */
+  async getAccessTargetById(id: string, type?: AccessTargetType): Promise<AccessTarget | null> {
+    const want = (t: AccessTargetType) => !type || type === t;
+    const lookups = await Promise.allSettled([
+      want('group') ? this.gfetch(`/groups/${id}?$select=${GROUP_FIELDS}`, { tolerate404: true }) : null,
+      want('role')
+        ? this.getAll('/directoryRoles?$select=id,displayName,description,roleTemplateId').then(
+            (roles) => roles.find((r) => r.id === id || r.roleTemplateId === id) ?? null
+          )
+        : null,
+      want('app') ? this.gfetch(`/servicePrincipals/${id}?$select=${SP_TARGET_FIELDS}`, { tolerate404: true }) : null
+    ]);
+    const types: AccessTargetType[] = ['group', 'role', 'app'];
+    for (let i = 0; i < lookups.length; i++) {
+      const l = lookups[i];
+      if (l.status === 'fulfilled' && l.value) {
+        return { id: l.value.id, type: types[i], label: l.value.displayName ?? l.value.id, data: l.value };
+      }
+    }
+    const failed = lookups.find((l): l is PromiseRejectedResult => l.status === 'rejected');
+    if (failed) throw failed.reason;
+    return null;
   }
 
-  /** Principals holding a role tenant-wide (active assignments, not PIM-eligible). */
-  async getRolePrincipalIds(roleTemplateId: string): Promise<Set<string>> {
+  /**
+   * Who holds a role and where: principal id → the directory scopes of their
+   * active assignments ('/' is the whole tenant, '/administrativeUnits/{id}'
+   * one unit). PIM-eligible assignments aren't included.
+   */
+  async getRoleAssignmentScopes(roleTemplateId: string): Promise<Map<string, string[]>> {
     const filter = encodeURIComponent(`roleDefinitionId eq '${roleTemplateId}'`);
     const items = await this.getAll(
       `/roleManagement/directory/roleAssignments?$filter=${filter}&$select=principalId,directoryScopeId`
     );
-    return new Set(items.filter((a) => (a.directoryScopeId ?? '/') === '/').map((a) => a.principalId));
+    const scopes = new Map<string, string[]>();
+    for (const a of items) {
+      const list = scopes.get(a.principalId) ?? [];
+      list.push(a.directoryScopeId ?? '/');
+      scopes.set(a.principalId, list);
+    }
+    return scopes;
   }
 
-  /** appRoleId → display name for one app. */
-  async getAppRoleNames(spId: string): Promise<Map<string, string>> {
-    const sp = await this.gfetch(`/servicePrincipals/${spId}?$select=id,appRoles`, { tolerate404: true });
-    const names = new Map<string, string>([[DEFAULT_ACCESS_ROLE, 'Default access']]);
-    for (const r of sp?.appRoles ?? []) names.set(r.id, r.displayName ?? r.value ?? r.id);
-    return names;
+  /** The app's roles (appRoleId → display name) and whether sign-in needs an assignment. */
+  async getAppAccessSettings(spId: string): Promise<{ roleNames: Map<string, string>; assignmentRequired: boolean | null }> {
+    const sp = await this.gfetch(`/servicePrincipals/${spId}?$select=id,appRoles,appRoleAssignmentRequired`, {
+      tolerate404: true
+    });
+    const roleNames = new Map<string, string>([[DEFAULT_ACCESS_ROLE, 'Default access']]);
+    for (const r of sp?.appRoles ?? []) roleNames.set(r.id, r.displayName ?? r.value ?? r.id);
+    return { roleNames, assignmentRequired: typeof sp?.appRoleAssignmentRequired === 'boolean' ? sp.appRoleAssignmentRequired : null };
   }
 
-  /** Everyone and every group assigned to an app. */
-  getAppAssignees(spId: string): Promise<any[]> {
-    return this.getAll(
-      `/servicePrincipals/${spId}/appRoleAssignedTo?$select=principalId,principalType,principalDisplayName,appRoleId`
-    );
+  /**
+   * An app's assignees (users, groups, service principals), read a bounded
+   * number of pages so a widely assigned app can't cost hundreds of calls.
+   * complete is false when there were more pages than that.
+   */
+  async getAppAssignees(spId: string): Promise<{ items: any[]; complete: boolean }> {
+    const items: any[] = [];
+    let next: string | null =
+      `/servicePrincipals/${spId}/appRoleAssignedTo?$select=principalId,principalType,principalDisplayName,appRoleId`;
+    for (let page = 0; next && page < APP_ASSIGNEE_PAGES; page++) {
+      const res = await this.gfetch(next);
+      items.push(...(res?.value ?? []));
+      next = res?.['@odata.nextLink'] ?? null;
+    }
+    return { items, complete: !next };
+  }
+
+  /**
+   * An app's assignments to particular principals, one filtered read each, a
+   * few at a time. appRoleAssignedTo rejects a principalId filter but accepts
+   * principalDisplayName, so filter by name and keep only the matching ids.
+   */
+  async getAppAssignmentsFor(spId: string, principals: { id: string; displayName?: string }[]): Promise<any[]> {
+    const named = principals.filter((p) => p.displayName);
+    const out: any[] = [];
+    let i = 0;
+    const worker = async () => {
+      while (i < named.length) {
+        const p = named[i++];
+        const filter = encodeURIComponent(`principalDisplayName eq '${p.displayName!.replace(/'/g, "''")}'`);
+        const rows = await this.getAll(
+          `/servicePrincipals/${spId}/appRoleAssignedTo?$filter=${filter}&$select=principalId,principalType,principalDisplayName,appRoleId`
+        );
+        out.push(...rows.filter((r) => r.principalId === p.id));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PRINCIPAL_CONCURRENCY, named.length) }, worker));
+    return out;
   }
 
   /**
@@ -658,6 +735,7 @@ export class GraphClient {
     const edges = new Map<string, GraphEdge>();
     const notes: string[] = [];
     const found: { path: string[]; text: string }[] = [];
+    let assignmentNotRequired = false;
 
     const groupInfo = new Map<string, any>();
     for (const g of [...transitive.groups, ...direct.groups]) groupInfo.set(g.id, g);
@@ -696,38 +774,55 @@ export class GraphClient {
           id === user.id
             ? [...directGroupIds]
             : (await this.getGroupParents(id)).filter((p) => transitiveGroupIds.has(p));
-        for (const p of await findPaths(user.id, target.id, parentsOf)) {
+        const { paths, truncated } = await findPaths(user.id, target.id, parentsOf);
+        for (const p of paths) {
           addPath(p, p.length === 2 ? `Direct member of ${target.label}.` : `Member through nesting: ${chain(p)}.`);
         }
         if (!found.length) {
           notes.push(`Entra lists ${user.displayName} as a nested member of ${target.label}, but the chain is too deep or too wide to trace here.`);
+        } else if (truncated) {
+          notes.push(
+            `The search stopped at its limits (10 paths, 8 levels of nesting, 200 group lookups), so ${user.displayName} ` +
+            `may reach ${target.label} by more routes than shown. Each route grants access, so all of them matter when removing it.`
+          );
         }
       }
     } else if (target.type === 'role') {
-      if (direct.roles.some((r) => r.id === target.id)) {
-        addPath([user.id, target.id], `Assigned ${target.label} directly.`);
-      }
       const templateId = target.data?.roleTemplateId;
-      const roleGroups = direct.groups.filter((g) => g.isAssignableToRole);
-      if (templateId && roleGroups.length) {
-        const holders = await this.getRolePrincipalIds(templateId);
-        for (const g of roleGroups) {
-          if (!holders.has(g.id)) continue;
-          addPath([user.id, g.id, target.id], `Member of role-assignable group ${g.displayName}, which holds ${target.label}.`);
-        }
+      const holders = templateId ? await this.getRoleAssignmentScopes(templateId) : new Map<string, string[]>();
+      const userScopes = holders.get(user.id);
+      if (direct.roles.some((r) => r.id === target.id) || userScopes) {
+        addPath([user.id, target.id], `Assigned ${target.label} directly${scopeText(userScopes)}.`);
+      }
+      // role-assignable groups can't be nested, so only direct groups can carry a role
+      for (const g of direct.groups.filter((x) => x.isAssignableToRole)) {
+        const groupScopes = holders.get(g.id);
+        if (!groupScopes) continue;
+        addPath(
+          [user.id, g.id, target.id],
+          `Member of role-assignable group ${g.displayName}, which holds ${target.label}${scopeText(groupScopes)}.`
+        );
+      }
+      if ([userScopes, ...direct.groups.map((g) => holders.get(g.id))].some((sc) => sc?.some((x) => x !== '/'))) {
+        notes.push('A role assigned at an administrative-unit scope applies only to the objects in that unit, not the whole tenant.');
       }
       if (!found.length && transitive.roles.some((r) => r.id === target.id)) {
         notes.push(`Entra lists ${user.displayName} as holding ${target.label}, but not through a direct assignment or a role-assignable group this tool can see.`);
       }
       notes.push('Only active role assignments are shown; PIM-eligible assignments are not included.');
     } else {
-      const [assignments, roleNames, assignees] = await Promise.all([
-        this.getAppRoleAssignments(user.id),
-        this.getAppRoleNames(target.id),
+      // everything comes from the app's own assignee list (Application.Read.All);
+      // a user's /appRoleAssignments would need Directory.Read.All
+      const [settings, assignees] = await Promise.all([
+        this.getAppAccessSettings(target.id),
         this.getAppAssignees(target.id)
       ]);
-      for (const a of assignments.filter((x: any) => x.resourceId === target.id)) {
-        const role = roleNames.get(a.appRoleId) ?? 'an app role';
+      const mine = new Set([user.id, ...directGroupIds]);
+      const relevant = assignees.complete
+        ? assignees.items.filter((a: any) => mine.has(a.principalId))
+        : await this.getAppAssignmentsFor(target.id, [user, ...direct.groups]); // too many to read: ask about this person's own
+      for (const a of relevant) {
+        const role = settings.roleNames.get(a.appRoleId) ?? 'an app role';
         if (viaGroup(a, user.id)) {
           if (!groupInfo.has(a.principalId)) groupInfo.set(a.principalId, { id: a.principalId, displayName: a.principalDisplayName });
           addPath([user.id, a.principalId, target.id], `Member of ${a.principalDisplayName}, which is assigned ${target.label} (${role}).`);
@@ -736,13 +831,28 @@ export class GraphClient {
         }
       }
       // Entra gives an app assignment to a group's direct members only
-      for (const a of assignees) {
+      for (const a of assignees.items) {
         if (a.principalType !== 'Group' || directGroupIds.has(a.principalId) || !transitiveGroupIds.has(a.principalId)) continue;
         notes.push(
           `${user.displayName} is in ${a.principalDisplayName} only through nesting. ${a.principalDisplayName} is assigned ` +
           `${target.label}, but Entra passes app assignments to a group's direct members only, so this grants nothing.`
         );
       }
+      if (!assignees.complete) {
+        notes.push(
+          `${target.label} has more assignments than this tool reads in full, so the check for groups ${user.displayName} ` +
+          `reaches only through nesting covered the first ${assignees.items.length}.`
+        );
+      }
+      if (settings.assignmentRequired === false) {
+        notes.push(
+          found.length
+            ? `${target.label} doesn't require assignment, so ${user.displayName} could sign in even without the assignments above.`
+            : `${target.label} doesn't require assignment: anyone in the tenant can sign in to it without one, so having no ` +
+              `assignment doesn't mean ${user.displayName} has no access.`
+        );
+      }
+      assignmentNotRequired = settings.assignmentRequired === false;
     }
 
     // dynamic groups on a path: say which rule put the user there
@@ -753,8 +863,9 @@ export class GraphClient {
       if (sources.length) {
         const via = sources.map((s) => groupInfo.get(s)?.displayName ?? s).join(', ');
         notes.push(
-          `${user.displayName} is in ${g.displayName} by rule: a direct member of ${via}, which the rule includes. ` +
-          `Rule-based (memberOf) groups update about twice a day, so recent changes may not show yet.`
+          `${g.displayName} is rule-based, and ${user.displayName} currently matches its rule as a direct member of ${via}. ` +
+          `Rules that use memberOf update about twice a day, so the membership Entra holds may come from an earlier ` +
+          `evaluation; a change to the source groups can take hours to show.`
         );
       }
       if (g.membershipRuleProcessingState === 'Paused') {
@@ -766,11 +877,15 @@ export class GraphClient {
     found.sort((a, b) => a.path.length - b.path.length);
     const paths = found.map((f) => f.path);
     const verdict: AccessExplanation['verdict'] =
-      paths.length || notes.some((n) => n.startsWith(`Entra lists`)) ? 'granted' : 'not-granted';
+      paths.length || notes.some((n) => n.startsWith(`Entra lists`))
+        ? 'granted'
+        : assignmentNotRequired ? 'not-required' : 'not-granted';
     const message =
       verdict === 'granted'
         ? `${user.displayName} → ${target.label}: ${paths.length} path${paths.length === 1 ? '' : 's'}`
-        : `${user.displayName} has no access to ${target.label} that Entra shows`;
+        : verdict === 'not-required'
+          ? `${user.displayName} has no assignment to ${target.label}, but it doesn't require one`
+          : `${user.displayName} has no access to ${target.label} that Entra shows`;
     return {
       user: { id: user.id, label: user.displayName },
       target,
@@ -841,6 +956,15 @@ export class GraphClient {
 }
 
 /** An app role assignment granted to one of the user's groups, not to the user. */
+/** " (at the whole tenant / administrative unit …)" for a role assignment's scopes; empty for tenant-wide only. */
+function scopeText(scopes: string[] | undefined): string {
+  if (!scopes?.length || scopes.every((x) => x === '/')) return '';
+  const where = [...new Set(scopes)].map((x) =>
+    x === '/' ? 'the whole tenant' : x.startsWith('/administrativeUnits/') ? `administrative unit ${x.split('/')[2]}` : `scope ${x}`
+  );
+  return `, at ${where.join(' and ')}`;
+}
+
 function viaGroup(a: any, userId: string): boolean {
   return a.principalType === 'Group' && a.principalId !== userId;
 }
