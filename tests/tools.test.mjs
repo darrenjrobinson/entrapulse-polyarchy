@@ -56,7 +56,7 @@ test('tools/list exposes the expected tools', async () => {
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
-    'get-app-logo', 'get-auth-status', 'get-manager', 'get-photo', 'get-photos',
+    'get-app-logo', 'get-app-logos', 'get-auth-status', 'get-manager', 'get-photo', 'get-photos',
     'polyarchy-expand', 'polyarchy-explain-access', 'polyarchy-report', 'polyarchy-search',
     'set-access-token', 'visualize-identity'
   ]);

@@ -6,32 +6,51 @@ let toolCalls = 0;
 const countListeners = new Set();
 const photoCache = new Map(); // `${kind}:${id}` -> Promise<string|null>
 
-// Photos are asked for one node at a time as a fan-out lands, but each tool
+// Images are asked for one node at a time as a fan-out lands, but each tool
 // call is a full host round trip: collect them for a moment and fetch up to
-// PHOTO_BATCH_MAX per call (the server batches Graph in turn).
-const PHOTO_BATCH_MAX = 100;
-const PHOTO_BATCH_DELAY_MS = 30;
-let photoQueue = []; // { id, kind, resolve }
-let photoTimer = null;
+// IMAGE_BATCH_MAX per call (the server batches Graph in turn).
+const IMAGE_BATCH_MAX = 100;
+const IMAGE_BATCH_DELAY_MS = 30;
 
-function queuePhoto(kind, id) {
-  return new Promise((resolve) => {
-    photoQueue.push({ id, kind, resolve });
-    if (photoQueue.length >= PHOTO_BATCH_MAX) flushPhotos();
-    else photoTimer ??= setTimeout(flushPhotos, PHOTO_BATCH_DELAY_MS);
-  });
+/**
+ * A queue that turns one-at-a-time requests into one tool call per burst.
+ * argsFor(ids, kinds) builds the call's arguments; resultsOf(structuredContent)
+ * returns the id -> data: URI map. Every promise resolves, to null on failure.
+ */
+function imageBatcher(tool, argsFor, resultsOf) {
+  let queue = []; // { id, kind, resolve }
+  let timer = null;
+  function flush() {
+    clearTimeout(timer);
+    timer = null;
+    const batch = queue.splice(0, IMAGE_BATCH_MAX);
+    if (queue.length) timer = setTimeout(flush, IMAGE_BATCH_DELAY_MS);
+    if (!batch.length) return;
+    call(tool, argsFor(batch))
+      .then((sc) => {
+        const found = resultsOf(sc) ?? {};
+        batch.forEach((b) => b.resolve(found[b.id] ?? null));
+      })
+      .catch(() => batch.forEach((b) => b.resolve(null)));
+  }
+  return (id, kind) =>
+    new Promise((resolve) => {
+      queue.push({ id, kind, resolve });
+      if (queue.length >= IMAGE_BATCH_MAX) flush();
+      else timer ??= setTimeout(flush, IMAGE_BATCH_DELAY_MS);
+    });
 }
 
-function flushPhotos() {
-  clearTimeout(photoTimer);
-  photoTimer = null;
-  const batch = photoQueue.splice(0, PHOTO_BATCH_MAX);
-  if (photoQueue.length) photoTimer = setTimeout(flushPhotos, PHOTO_BATCH_DELAY_MS);
-  if (!batch.length) return;
-  call('get-photos', { items: batch.map(({ id, kind }) => ({ id, kind })) })
-    .then(({ photos }) => batch.forEach((b) => b.resolve(photos?.[b.id] ?? null)))
-    .catch(() => batch.forEach((b) => b.resolve(null)));
-}
+const queuePhoto = imageBatcher(
+  'get-photos',
+  (batch) => ({ items: batch.map(({ id, kind }) => ({ id, kind })) }),
+  (sc) => sc.photos
+);
+const queueLogo = imageBatcher(
+  'get-app-logos',
+  (batch) => ({ servicePrincipalIds: batch.map(({ id }) => id) }),
+  (sc) => sc.logos
+);
 
 export function setApp(a) {
   app = a;
@@ -87,10 +106,7 @@ export async function getManager(userId) {
 export function getAvatarDataUri(kind, id) {
   const key = `${kind}:${id}`;
   if (photoCache.has(key)) return photoCache.get(key);
-  const p = (kind !== 'servicePrincipal'
-    ? queuePhoto(kind, id)
-    : call('get-app-logo', { servicePrincipalId: id }).then(({ dataUri }) => dataUri ?? null))
-    .catch(() => null);
+  const p = kind === 'servicePrincipal' ? queueLogo(id) : queuePhoto(id, kind);
   photoCache.set(key, p);
   return p;
 }

@@ -494,6 +494,22 @@ export function registerTools(
 
   registerAppTool(
     server,
+    'get-app-logos',
+    {
+      description:
+        "Logos for many applications at once, as service principal id -> data: URI or null (see get-app-logo).",
+      inputSchema: z.object({ servicePrincipalIds: z.array(z.string()).min(1).max(100) }),
+      _meta: uiMeta(['app'], false)
+    },
+    async ({ servicePrincipalIds }: { servicePrincipalIds: string[] }) => {
+      const logos = await graph.getAppLogoDataUris(servicePrincipalIds);
+      const found = Object.values(logos).filter(Boolean).length;
+      return ok(`${found} of ${servicePrincipalIds.length} logos`, { logos });
+    }
+  );
+
+  registerAppTool(
+    server,
     'get-manager',
     {
       description: "A user's manager (core attributes), or null at the top of the chain.",
