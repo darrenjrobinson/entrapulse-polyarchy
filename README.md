@@ -114,6 +114,8 @@ session, so Reset and re-exploring cost nothing.
 
 ## Explain access
 
+![Explain access: Ava Chen's path to Google Workspace lit up on the canvas, the explanation card on the left and the "Why does Ava Chen have this?" button in the app's profile panel](https://raw.githubusercontent.com/darrenjrobinson/entrapulse-polyarchy/main/entrapulse-polyarchy-mcp-explain-access.jpg)
+
 `polyarchy-explain-access` takes a person and a target (a group, directory role or
 app, by name or object id) and returns a verdict, every path from one to the other,
 shortest first, and the notes an admin needs to act on it:
@@ -201,7 +203,15 @@ persistence; `POLYARCHY_AUTH_RECORD=<path>` relocates the persisted sign-in reco
 | `User.Read.All` | org hierarchy, search, attribute pivots |
 | `Group.Read.All` | group memberships and members |
 | `RoleManagement.Read.Directory` | directory roles, and roles granted through groups (explain access) |
-| `Application.Read.All` | app assignments, and finding apps by name (explain access) |
+| `Application.Read.All` | app logos and app roles, finding apps by name, and who an app is assigned to (explain access) |
+| `Directory.Read.All` | a person's own app assignments: the **Access** view and `polyarchy-report`'s apps |
+
+A person's app assignments come from `/users/{id}/appRoleAssignments`, which Graph
+gates behind `Directory.Read.All` or `AppRoleAssignment.ReadWrite.All`.
+`Application.Read.All` isn't enough for it. Use `Directory.Read.All`: it's read-only,
+while the other one can also change assignments. Without it, the Access view and the
+report's apps return a 403 naming the scope, and everything else keeps working,
+explain access included, which reads assignments from the app's side instead.
 
 The default first-party client typically has broad delegated consent already. Missing
 consent shows up as a clear 403 message naming the scope — ask your assistant to run
@@ -228,8 +238,9 @@ at your own registration — supported in both interactive and device-code modes
    port when the registered redirect is the portless `http://localhost`. Registering a
    fixed port like `:3000`, or reusing an app that only has web redirects (Graph
    Explorer, for instance), fails with a reply-URL mismatch.
-3. **API permissions → Microsoft Graph → Delegated** — add the four scopes from the
-   table above, then **Grant admin consent**.
+3. **API permissions → Microsoft Graph → Delegated** — add the scopes from the
+   table above (leave out `Directory.Read.All` if you don't need the Access view or
+   the report's apps), then **Grant admin consent**.
 4. Configure the server with your IDs:
 
 ```json
