@@ -388,7 +388,10 @@ button.ghost:disabled { opacity: 0.35; cursor: default; }
 
 .badge.disabled { background: #e0526326; color: var(--danger); }
 
-.panel-actions { display: flex; gap: 8px; margin: 12px 0; }
+.panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+/* Set as focus and Expand keep their size; only the "Why does … have this?" button, which carries a name, grows and wraps */
+.panel-actions button { flex: none; white-space: nowrap; }
+.panel-actions button.why { flex: 1 1 8em; min-width: 0; white-space: normal; }
 
 .panel-attrs { margin: 0; }
 .panel-attrs dt {

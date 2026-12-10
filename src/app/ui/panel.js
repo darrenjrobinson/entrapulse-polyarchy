@@ -106,7 +106,7 @@ export function showPanel(node, { isFocus, explainFor = null }) {
   }
   if (explainFor && !isFocus) {
     const whyBtn = document.createElement('button');
-    whyBtn.className = 'ghost';
+    whyBtn.className = 'ghost why';
     whyBtn.textContent = `Why does ${explainFor} have this?`;
     whyBtn.title = 'Find every path from them to this, through nested groups too';
     whyBtn.addEventListener('click', () => actions.onExplain?.(node));
