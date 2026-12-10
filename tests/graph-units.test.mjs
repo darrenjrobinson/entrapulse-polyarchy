@@ -385,6 +385,7 @@ function routed(client, table) {
 }
 
 const USER = { '/users/u1?': { id: 'u1', displayName: 'Una' } };
+const DEFAULT_ROLE = '00000000-0000-0000-0000-000000000000';
 
 test('explainAccess traces a nested group chain and ignores side branches', async () => {
   const client = stubClient();
@@ -422,11 +423,13 @@ test('explainAccess explains an app granted to a direct group, with the app role
     ...USER,
     '/users/u1/memberOf': { value: [grp('g1', 'Sales')] },
     '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Sales')] },
-    '/users/u1/appRoleAssignments': {
-      value: [{ resourceId: 'sp1', principalType: 'Group', principalId: 'g1', principalDisplayName: 'Sales', appRoleId: 'r-user' }]
-    },
-    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [{ id: 'r-user', displayName: 'User' }] },
-    '/servicePrincipals/sp1/appRoleAssignedTo': { value: [{ principalId: 'g1', principalType: 'Group', principalDisplayName: 'Sales' }] }
+    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [{ id: 'r-user', displayName: 'User' }], appRoleAssignmentRequired: true },
+    '/servicePrincipals/sp1/appRoleAssignedTo': {
+      value: [
+        { principalId: 'g1', principalType: 'Group', principalDisplayName: 'Sales', appRoleId: 'r-user' },
+        { principalId: 'someone-else', principalType: 'User', principalDisplayName: 'Other', appRoleId: 'r-user' }
+      ]
+    }
   });
   const r = await client.explainAccess('u1', { id: 'sp1', type: 'app', label: 'Salesforce' });
   assert.equal(r.verdict, 'granted');
@@ -442,8 +445,7 @@ test('explainAccess flags an app group the user reaches only through nesting', a
     ...USER,
     '/users/u1/memberOf': { value: [grp('g1', 'Sales-EMEA')] },
     '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Sales-EMEA'), grp('g2', 'All-Sales')] },
-    '/users/u1/appRoleAssignments': { value: [] },
-    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [] },
+    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [], appRoleAssignmentRequired: true },
     '/servicePrincipals/sp1/appRoleAssignedTo': { value: [{ principalId: 'g2', principalType: 'Group', principalDisplayName: 'All-Sales' }] }
   });
   const r = await client.explainAccess('u1', { id: 'sp1', type: 'app', label: 'Salesforce' });
@@ -487,6 +489,101 @@ test('explainAccess names the source group behind a memberOf rule', async () => 
   });
   const r = await client.explainAccess('u1', { id: 'dyn', type: 'group', label: 'Sales-All' });
   assert.deepEqual(r.paths, [['u1', 'dyn']]);
-  assert.ok(r.notes.some((n) => /by rule: a direct member of Sales-EMEA/.test(n)), r.notes.join(' | '));
+  assert.ok(r.notes.some((n) => /currently matches its rule as a direct member of Sales-EMEA/.test(n)), r.notes.join(' | '));
   assert.ok(r.notes.some((n) => /rule is paused/.test(n)));
+});
+
+test('explainAccess: no assignment to an app that does not require one is not a denial', async () => {
+  const client = stubClient();
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [] },
+    '/users/u1/transitiveMemberOf': { value: [] },
+    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [], appRoleAssignmentRequired: false },
+    '/servicePrincipals/sp1/appRoleAssignedTo': { value: [] }
+  });
+  const r = await client.explainAccess('u1', { id: 'sp1', type: 'app', label: 'Wiki' });
+  assert.equal(r.verdict, 'not-required');
+  assert.match(r.message, /doesn't require one/);
+  assert.ok(r.notes.some((n) => /anyone in the tenant can sign in/.test(n)));
+});
+
+test('explainAccess asks per principal when an app has too many assignees to read', async () => {
+  const client = stubClient();
+  const filtered = [];
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [grp('g1', 'Sales')] },
+    '/users/u1/transitiveMemberOf': { value: [grp('g1', 'Sales')] },
+    '/servicePrincipals/sp1?': { id: 'sp1', appRoles: [], appRoleAssignmentRequired: true },
+    '/servicePrincipals/sp1/appRoleAssignedTo': (path) => {
+      if (path.includes('$filter=')) {
+        const f = decodeURIComponent(path.split('$filter=')[1].split('&')[0]);
+        filtered.push(f);
+        // a namesake in another group must not count
+        return f.includes("'Sales'")
+          ? { value: [
+              { principalId: 'g1', principalType: 'Group', principalDisplayName: 'Sales', appRoleId: DEFAULT_ROLE },
+              { principalId: 'g-other', principalType: 'Group', principalDisplayName: 'Sales', appRoleId: DEFAULT_ROLE }
+            ] }
+          : { value: [] };
+      }
+      // every page has a next page: more than the tool reads in full
+      return { value: [{ principalId: 'x', principalType: 'User' }], '@odata.nextLink': '/servicePrincipals/sp1/appRoleAssignedTo?page=next' };
+    }
+  });
+  const r = await client.explainAccess('u1', { id: 'sp1', type: 'app', label: 'Payroll' });
+  assert.deepEqual(filtered.sort(), ["principalDisplayName eq 'Sales'", "principalDisplayName eq 'Una'"]);
+  assert.deepEqual(r.paths, [['u1', 'g1', 'sp1']]);
+  assert.equal(r.explanations[0], 'Member of Sales, which is assigned Payroll (Default access).');
+  assert.ok(r.notes.some((n) => /more assignments than this tool reads in full/.test(n)));
+});
+
+test('explainAccess keeps role assignments scoped to an administrative unit', async () => {
+  const client = stubClient();
+  routed(client, {
+    ...USER,
+    '/users/u1/memberOf': { value: [grp('g1', 'EMEA Helpdesk', { isAssignableToRole: true })] },
+    '/users/u1/transitiveMemberOf': { value: [grp('g1', 'EMEA Helpdesk')] },
+    '/roleManagement/directory/roleAssignments': { value: [{ principalId: 'g1', directoryScopeId: '/administrativeUnits/au1' }] }
+  });
+  const r = await client.explainAccess('u1', {
+    id: 'role1', type: 'role', label: 'Helpdesk Administrator', data: { roleTemplateId: 'tpl1' }
+  });
+  assert.equal(r.verdict, 'granted');
+  assert.deepEqual(r.paths, [['u1', 'g1', 'role1']]);
+  assert.match(r.explanations[0], /holds Helpdesk Administrator, at administrative unit au1\./);
+  assert.ok(r.notes.some((n) => /administrative-unit scope/.test(n)));
+});
+
+test('explainAccess says when the path search hit its limits', async () => {
+  const client = stubClient();
+  // 11 parallel routes to the target: one more than the 10 reported
+  const mids = Array.from({ length: 11 }, (_, i) => grp(`m${i}`, `Team ${i}`));
+  const table = {
+    ...USER,
+    '/users/u1/memberOf': { value: mids },
+    '/users/u1/transitiveMemberOf': { value: [...mids, grp('t', 'Everyone')] }
+  };
+  for (const m of mids) table[`/groups/${m.id}/memberOf`] = { value: [{ id: 't' }] };
+  routed(client, table);
+  const r = await client.explainAccess('u1', { id: 't', type: 'group', label: 'Everyone' });
+  assert.equal(r.paths.length, 10);
+  assert.ok(r.notes.some((n) => /stopped at its limits/.test(n)));
+});
+
+test('getAccessTargetById uses the typed endpoints, never /directoryObjects', async () => {
+  const client = stubClient();
+  const paths = [];
+  routed(client, {
+    '/groups/': (p) => { paths.push(p); return null; },
+    '/directoryRoles': (p) => { paths.push(p); return { value: [{ id: 'role1', roleTemplateId: 'tpl1', displayName: 'Helpdesk Administrator' }] }; },
+    '/servicePrincipals/': (p) => { paths.push(p); return null; }
+  });
+  const byTemplate = await client.getAccessTargetById('tpl1');
+  assert.deepEqual([byTemplate.id, byTemplate.type, byTemplate.label], ['role1', 'role', 'Helpdesk Administrator']);
+  assert.ok(paths.every((p) => !p.startsWith('/directoryObjects')));
+  paths.length = 0;
+  assert.equal(await client.getAccessTargetById('nothing', 'app'), null);
+  assert.deepEqual(paths.map((p) => p.split('?')[0]), ['/servicePrincipals/nothing'], 'targetType narrows the lookup');
 });
