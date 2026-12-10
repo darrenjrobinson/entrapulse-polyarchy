@@ -6,12 +6,12 @@
     "url": "https://github.com/darrenjrobinson/entrapulse-polyarchy",
     "source": "github"
   },
-  "version": "1.0.0",
+  "version": "1.0.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "entrapulse-polyarchy",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "transport": {
         "type": "stdio"
       }
