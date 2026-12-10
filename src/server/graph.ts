@@ -11,6 +11,8 @@ const MAX_RETRIES = 3;
 const BATCH_SIZE = 20;
 /** $batch calls in flight at once while fetching many photos. */
 const BATCH_CONCURRENCY = 4;
+/** App logos fetched at once: each is a Graph read or two plus a CDN download. */
+const LOGO_CONCURRENCY = 6;
 
 export const USER_FIELDS = [
   'id', 'displayName', 'userPrincipalName', 'mail', 'jobTitle', 'department',
@@ -454,6 +456,24 @@ export class GraphClient {
     } catch {
       return null; // 403 without Application.Read.All, CDN timeout — icon fallback
     }
+  }
+
+  /**
+   * Many applications' logos (see getAppLogoDataUri), a few at a time.
+   * Returns service principal id -> data: URI, or null for no logo.
+   */
+  async getAppLogoDataUris(spIds: string[]): Promise<Record<string, string | null>> {
+    const ids = [...new Set(spIds)];
+    const out: Record<string, string | null> = {};
+    let next = 0;
+    const worker = async () => {
+      while (next < ids.length) {
+        const id = ids[next++];
+        out[id] = await this.getAppLogoDataUri(id);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LOGO_CONCURRENCY, ids.length) }, worker));
+    return out;
   }
 
   // ---------- delta builders (mirror the former SPA expandNode dispatch) ----------

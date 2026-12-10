@@ -165,6 +165,27 @@ test('getPhotoDataUris retries throttled requests and gives up quietly on failur
   assert.deepEqual(await failing.getPhotoDataUris([{ id: 'a', entity: 'users' }]), { a: null });
 });
 
+test('getAppLogoDataUris fetches each app once, a few at a time', async () => {
+  const client = stubClient();
+  let inFlight = 0;
+  let peak = 0;
+  const asked = [];
+  client.getAppLogoDataUri = async (id) => {
+    asked.push(id);
+    peak = Math.max(peak, ++inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--;
+    return id === 'none' ? null : `data:image/png;base64,${id}`;
+  };
+  const ids = [...Array.from({ length: 15 }, (_, i) => 'sp' + i), 'sp0', 'none'];
+  const logos = await client.getAppLogoDataUris(ids);
+  assert.equal(asked.length, 16, 'duplicates fetched once');
+  assert.ok(peak > 1 && peak <= 6, `concurrency ${peak} stays within the limit`);
+  assert.equal(logos.sp3, 'data:image/png;base64,sp3');
+  assert.equal(logos.none, null);
+  assert.equal(Object.keys(logos).length, 16);
+});
+
 test('getAppLogoDataUri inlines the CDN logo, fetched without the Graph token', async () => {
   const client = stubClient();
   client.gfetch = async (path) => {
