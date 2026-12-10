@@ -456,6 +456,29 @@ export function registerTools(
 
   registerAppTool(
     server,
+    'get-photos',
+    {
+      description:
+        'Photos for many users and Microsoft 365 groups at once (Graph JSON batching), as id -> data: URI or null.',
+      inputSchema: z.object({
+        items: z
+          .array(z.object({ id: z.string(), kind: z.enum(['user', 'group']).optional() }))
+          .min(1)
+          .max(100)
+      }),
+      _meta: uiMeta(['app'], false)
+    },
+    async ({ items }: { items: { id: string; kind?: 'user' | 'group' }[] }) => {
+      const photos = await graph.getPhotoDataUris(
+        items.map((it) => ({ id: it.id, entity: it.kind === 'group' ? 'groups' : 'users' }))
+      );
+      const found = Object.values(photos).filter(Boolean).length;
+      return ok(`${found} of ${items.length} photos`, { photos });
+    }
+  );
+
+  registerAppTool(
+    server,
     'get-app-logo',
     {
       description:

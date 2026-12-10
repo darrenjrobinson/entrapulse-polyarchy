@@ -116,6 +116,55 @@ test('getPhotoDataUri reads a group photo from /groups when asked', async () => 
   assert.deepEqual(paths, ['/groups/g1/photos/48x48/$value', '/users/u1/photos/48x48/$value']);
 });
 
+test('getPhotoDataUris batches 20 per $batch, by entity, deduplicated', async () => {
+  const client = stubClient();
+  const batches = [];
+  client.gfetch = async (path, opts) => {
+    assert.equal(path, '/$batch');
+    batches.push(opts.body.requests);
+    return {
+      responses: opts.body.requests.map((r) => r.url.includes('/nophoto')
+        ? { id: r.id, status: 404, body: { error: { code: 'ImageNotFound' } } }
+        : { id: r.id, status: 200, headers: { 'Content-Type': 'image/png' }, body: 'AAEC' })
+    };
+  };
+  const items = [
+    ...Array.from({ length: 24 }, (_, i) => ({ id: 'u' + i, entity: 'users' })),
+    { id: 'g1', entity: 'groups' },
+    { id: 'u0', entity: 'users' }, // asked twice, fetched once
+    { id: 'nophoto', entity: 'users' }
+  ];
+  const photos = await client.getPhotoDataUris(items);
+  assert.deepEqual(batches.map((b) => b.length), [20, 6]);
+  assert.ok(batches.flat().every((r) => r.method === 'GET' && /\/photos\/48x48\/\$value$/.test(r.url)));
+  assert.ok(batches.flat().some((r) => r.url === '/groups/g1/photos/48x48/$value'));
+  assert.equal(photos.u0, 'data:image/png;base64,AAEC');
+  assert.equal(photos.g1, 'data:image/png;base64,AAEC');
+  assert.equal(photos.nophoto, null);
+  assert.equal(Object.keys(photos).length, 26);
+});
+
+test('getPhotoDataUris retries throttled requests and gives up quietly on failure', async () => {
+  const client = stubClient();
+  let round = 0;
+  client.gfetch = async (_path, opts) => {
+    round++;
+    return {
+      responses: opts.body.requests.map((r) => r.url.startsWith('/users/slow/') && round === 1
+        ? { id: r.id, status: 429, headers: { 'retry-after': '0' } }
+        : { id: r.id, status: 200, headers: {}, body: 'Bw==' })
+    };
+  };
+  const photos = await client.getPhotoDataUris([{ id: 'slow', entity: 'users' }, { id: 'fast', entity: 'users' }]);
+  assert.equal(round, 2, 'only the throttled request goes round again');
+  assert.equal(photos.slow, 'data:image/jpeg;base64,Bw==');
+  assert.equal(photos.fast, 'data:image/jpeg;base64,Bw==');
+
+  const failing = stubClient();
+  failing.gfetch = async () => { throw new Error('403'); };
+  assert.deepEqual(await failing.getPhotoDataUris([{ id: 'a', entity: 'users' }]), { a: null });
+});
+
 test('getAppLogoDataUri inlines the CDN logo, fetched without the Graph token', async () => {
   const client = stubClient();
   client.gfetch = async (path) => {

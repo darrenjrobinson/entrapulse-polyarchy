@@ -7,6 +7,10 @@ import { findPaths, memberOfRuleSources } from './paths.js';
 
 const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
 const MAX_RETRIES = 3;
+/** Graph JSON batching takes at most 20 requests per $batch. */
+const BATCH_SIZE = 20;
+/** $batch calls in flight at once while fetching many photos. */
+const BATCH_CONCURRENCY = 4;
 
 export const USER_FIELDS = [
   'id', 'displayName', 'userPrincipalName', 'mail', 'jobTitle', 'department',
@@ -95,6 +99,11 @@ function edge(source: string, kind: GraphEdge['kind'], target: string): GraphEdg
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A batch response's headers object with lower-case names. */
+function lowerKeys(h: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(Object.entries(h ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+}
 
 // Pivot attributes may be nested paths like onPremisesExtensionAttributes/
 // extensionAttribute9 — $select takes the first segment, the rest resolves in
@@ -189,16 +198,20 @@ export class GraphClient {
 
   async gfetch(
     path: string,
-    opts: { advanced?: boolean; tolerate404?: boolean; raw?: boolean } = {}
+    opts: { advanced?: boolean; tolerate404?: boolean; raw?: boolean; body?: unknown } = {}
   ): Promise<any> {
     const token = await this.auth.getGraphToken();
     const url = path.startsWith('http') ? path : GRAPH_BASE + path;
+    const post = opts.body !== undefined;
 
     for (let attempt = 0; ; attempt++) {
       this.apiCalls++;
       const res = await fetch(url, {
+        // only $batch posts, and it reads nothing but GETs
+        ...(post ? { method: 'POST', body: JSON.stringify(opts.body) } : {}),
         headers: {
           Authorization: `Bearer ${token}`,
+          ...(post ? { 'Content-Type': 'application/json' } : {}),
           ...(opts.advanced ? { ConsistencyLevel: 'eventual' } : {})
         }
       });
@@ -328,6 +341,68 @@ export class GraphClient {
       return `data:${contentType};base64,${buf.toString('base64')}`;
     } catch {
       return null; // 401/403 in some tenants — the app falls back to initials
+    }
+  }
+
+  /**
+   * Many 48x48 photos at once, through Graph JSON batching: 20 per $batch, a
+   * few batches in flight. Returns id -> data: URI, or null for no photo (or
+   * any failure: the app falls back to initials). Throttled requests inside a
+   * batch are retried after their Retry-After, as Graph's guidance asks.
+   */
+  async getPhotoDataUris(
+    items: { id: string; entity: 'users' | 'groups' }[]
+  ): Promise<Record<string, string | null>> {
+    const out: Record<string, string | null> = {};
+    const seen = new Set<string>();
+    const unique = items.filter((it) => !seen.has(it.id) && seen.add(it.id));
+    const chunks: (typeof unique)[] = [];
+    for (let i = 0; i < unique.length; i += BATCH_SIZE) chunks.push(unique.slice(i, i + BATCH_SIZE));
+    let next = 0;
+    const worker = async () => {
+      while (next < chunks.length) await this.photoBatch(chunks[next++], out);
+    };
+    await Promise.all(Array.from({ length: Math.min(BATCH_CONCURRENCY, chunks.length) }, worker));
+    for (const it of unique) if (!(it.id in out)) out[it.id] = null;
+    return out;
+  }
+
+  private async photoBatch(chunk: { id: string; entity: 'users' | 'groups' }[], out: Record<string, string | null>) {
+    let pending = chunk;
+    for (let attempt = 0; pending.length; attempt++) {
+      let res: any;
+      try {
+        res = await this.gfetch('/$batch', {
+          body: {
+            requests: pending.map((it, i) => ({
+              id: String(i),
+              method: 'GET',
+              url: `/${it.entity}/${it.id}/photos/48x48/$value`
+            }))
+          }
+        });
+      } catch {
+        return; // the whole batch failed: initials for these
+      }
+      const retry: typeof pending = [];
+      let wait = 0;
+      for (const r of res?.responses ?? []) {
+        const it = pending[Number(r.id)];
+        if (!it) continue;
+        const headers = lowerKeys(r.headers);
+        if ((r.status === 429 || r.status === 503) && attempt < MAX_RETRIES) {
+          retry.push(it);
+          wait = Math.max(wait, Number(headers['retry-after']) || 2 ** attempt);
+          continue;
+        }
+        // a binary body comes back base64-encoded in the batch response
+        out[it.id] = r.status === 200 && typeof r.body === 'string' && r.body
+          ? `data:${headers['content-type'] ?? 'image/jpeg'};base64,${r.body}`
+          : null;
+      }
+      if (!retry.length) return;
+      pending = retry;
+      await sleep(wait * 1000);
     }
   }
 
