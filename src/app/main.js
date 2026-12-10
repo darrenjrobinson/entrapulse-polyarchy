@@ -112,15 +112,21 @@ async function expandNode(node) {
   // flight, and the delta must be cached under the attr it was requested for
   const key = expansionKey(node, view);
   if (node.expandedIn?.has(key)) {
-    // fetched earlier this session — rebuild from cache, no server round-trip;
-    // a user's attribute restore may only bring back this pivot's hub edges
+    // fetched earlier this session — rebuild from cache, no server round-trip.
+    // An expansion remembered edge by edge comes back whole (group-granted apps
+    // reach past the node's own edges); the opening org view falls back to the
+    // node's edges by kind, and a user's attribute restore may only bring back
+    // this pivot's hub edges.
+    const remembered = node.expansionEdges?.get(key);
     const hubPrefix = node.type === 'user' && view === 'attributes'
       ? `attr:${getPivotAttr()}:` : null;
-    const restored = store.restoreExpansion(
-      node.id,
-      expansionKinds(node, view),
-      hubPrefix ? (e, src, tgt) => src.startsWith(hubPrefix) || tgt.startsWith(hubPrefix) : undefined
-    );
+    const restored = remembered
+      ? store.restoreEdges(node.id, remembered)
+      : store.restoreExpansion(
+        node.id,
+        expansionKinds(node, view),
+        hubPrefix ? (e, src, tgt) => src.startsWith(hubPrefix) || tgt.startsWith(hubPrefix) : undefined
+      );
     store.computeHops(store.getFocusId());
     store.notify();
     if (restored) setStatus(`${node.label}: ${restored} relationship(s) from cache`);
@@ -145,6 +151,7 @@ async function expandNode(node) {
     mergeDelta(delta);
     node.expanded = true;
     (node.expandedIn ??= new Set()).add(key);
+    (node.expansionEdges ??= new Map()).set(key, (delta.edges ?? []).map((e) => e.id));
     store.computeHops(store.getFocusId());
     store.notify();
     setStatus(delta.message ?? 'Expanded');
@@ -159,13 +166,18 @@ async function expandNode(node) {
 
 const idOf = (endpoint) => (typeof endpoint === 'object' ? endpoint.id : endpoint);
 
-/** Node and edge ids along the explained paths; with no path, just the two ends. */
+/**
+ * Node and edge ids along the explained paths; with no path, just the two
+ * ends. Steps match forward only: a path runs member → group → target, the
+ * same way its edges point, so a cached reverse edge (B → A in a membership
+ * cycle) isn't part of the explanation and stays unlit.
+ */
 function pathHighlight(r, edges) {
   const paths = r.paths ?? [];
   const nodeIds = new Set(paths.length ? paths.flat() : [r.user?.id, r.target?.id].filter(Boolean));
   const steps = new Set();
   for (const p of paths) {
-    for (let i = 1; i < p.length; i++) steps.add(`${p[i - 1]}|${p[i]}`).add(`${p[i]}|${p[i - 1]}`);
+    for (let i = 1; i < p.length; i++) steps.add(`${p[i - 1]}|${p[i]}`);
   }
   const edgeIds = new Set(
     edges.filter((e) => steps.has(`${idOf(e.source)}|${idOf(e.target)}`)).map((e) => e.id)
@@ -181,7 +193,9 @@ function applyExplain(r) {
     claimSpace();
   }
   mergeDelta(r);
-  if (fresh && r.user?.id) store.setFocus(r.user.id);
+  // the paths belong to the explained person, so they become the focus: hops,
+  // the panel's Why buttons and the export name all follow
+  if (r.user?.id && store.getFocusId() !== r.user.id) store.setFocus(r.user.id);
   store.computeHops(store.getFocusId());
   store.setHighlight(pathHighlight(r, store.snapshot().edges)); // notifies
   lastExplainResult = r;
@@ -197,8 +211,40 @@ function applyExplain(r) {
       ? `Showing ${n} access path${n === 1 ? '' : 's'} · Esc to clear`
       : `${r.message ?? 'No access found'} · Esc to clear`
   );
+  renderExplainCard(r);
   setTimeout(() => fitToView(), 600); // once the new nodes have found their places
   tellModel();
+}
+
+const VERDICTS = {
+  granted: (r) => `Has access: ${r.paths.length} path${r.paths.length === 1 ? '' : 's'}`,
+  'not-required': () => "No assignment, but the app doesn't require one",
+  'not-granted': () => 'No access that Entra shows'
+};
+
+/** What the lit-up paths mean, in words: the same explanations and notes the model gets. */
+function renderExplainCard(r) {
+  const box = $('explain-content');
+  box.replaceChildren();
+  const el = (tag, text, cls) => {
+    const e = document.createElement(tag);
+    if (text) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  };
+  box.append(
+    el('h2', `${r.user?.label ?? 'This person'} → ${r.target?.label ?? 'target'}`),
+    el('p', (VERDICTS[r.verdict] ?? VERDICTS['not-granted'])(r), `verdict ${r.verdict}`)
+  );
+  const list = (heading, items, tag) => {
+    if (!items?.length) return;
+    const l = el(tag);
+    for (const t of items) l.append(el('li', t));
+    box.append(el('h3', heading), l);
+  };
+  list('How', r.explanations, 'ol');
+  list('Notes', r.notes, 'ul');
+  $('explain-card').hidden = false;
 }
 
 /** Panel "Why does … have this?": explain the focused person's access to node. */
@@ -225,6 +271,7 @@ function panelOptions(node) {
 function clearExplain() {
   lastExplain = null;
   lastExplainResult = null;
+  $('explain-card').hidden = true;
   if (!store.clearHighlight()) return false;
   setStatus('Paths cleared');
   tellModel();
@@ -294,6 +341,7 @@ async function loadGroupAndFocus(g) {
 function resetCanvas() {
   lastExplain = null;
   lastExplainResult = null;
+  $('explain-card').hidden = true;
   store.resetCanvas();
   hidePanel();
   $('welcome-msg').textContent =
@@ -415,6 +463,7 @@ function initUi() {
   $('fit-btn').addEventListener('click', () => fitToView());
   $('redistribute-btn').addEventListener('click', redistributeNow);
   $('export-btn').addEventListener('click', exportGraph);
+  $('explain-close').addEventListener('click', () => clearExplain());
   // R redistributes and Esc clears explained paths only while the graph itself has keyboard focus (the canvas,
   // or a node in it), never from the toolbar, panel or search: a stray "r"
   // from speech input elsewhere must not re-lay out the graph (WCAG 2.1.4)

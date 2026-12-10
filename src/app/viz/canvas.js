@@ -115,12 +115,17 @@ export function getExportFrame() {
   const b = graphBounds();
   if (!b) return null;
   let x = b.x0, y = b.y0, width = b.x1 - b.x0, height = b.y1 - b.y0;
+  // exportPng shows labels that semantic zoom hides, so measure with them showing
+  const zoomedOut = viewport.classed('zoomed-out');
+  viewport.classed('zoomed-out', false);
   try {
     // the viewport's own box, in its untransformed space, covers the labels too
     const bb = viewport.node().getBBox();
     if (bb.width > 0 && bb.height > 0) ({ x, y, width, height } = bb);
   } catch {
     // getBBox needs a rendered SVG; the node extent will do
+  } finally {
+    viewport.classed('zoomed-out', zoomedOut);
   }
   const pad = 24;
   return {

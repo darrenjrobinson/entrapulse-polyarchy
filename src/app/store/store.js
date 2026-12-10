@@ -128,6 +128,28 @@ export function restoreExpansion(nodeId, kinds, edgeFilter) {
 }
 
 /**
+ * Put back exactly these cached edges and their endpoints, plus nodeId itself:
+ * a remembered expansion, which can reach past the node's own edges (a
+ * group-granted app is user → group → app). Returns how many came back.
+ */
+export function restoreEdges(nodeId, edgeIds) {
+  const node = nodeCache.get(nodeId);
+  if (!node) return 0;
+  displayNode(node);
+  let restored = 0;
+  for (const id of edgeIds) {
+    const e = edgeCache.get(id);
+    if (!e || edges.has(id)) continue;
+    const [src, tgt] = endpointsOf(e);
+    displayNode(nodeCache.get(src));
+    displayNode(nodeCache.get(tgt));
+    displayEdge(e);
+    restored++;
+  }
+  return restored;
+}
+
+/**
  * The user's manager if already fetched (reportsTo edges run user -> manager).
  * Consults the cache so a canvas reset doesn't force a new Graph call.
  * Matches on edge id strings — d3 rewrites edge source/target into node

@@ -293,7 +293,7 @@ button.ghost:disabled { opacity: 0.35; cursor: default; }
 /* explain-access paths */
 .edge.dim-path { stroke-opacity: 0.06; }
 .node.dim-path { opacity: 0.12; }
-.edge.path { stroke-opacity: 1; stroke-width: 3.5px; }
+.edge.path:not(.dim):not(.dim-hover) { stroke-opacity: 1; stroke-width: 3.5px; }
 .node.on-path text { fill: var(--text); font-weight: 600; }
 
 /* ---------- Welcome ---------- */
@@ -426,6 +426,51 @@ button.ghost:disabled { opacity: 0.35; cursor: default; }
 .panel-link:hover { text-decoration: underline; }
 
 /* ---------- Legend ---------- */
+
+/* explain-access result: what the paths mean, beside the lit-up canvas */
+#explain-card {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  width: 360px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 200px);
+  overflow-y: auto;
+  background: var(--bg-overlay);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 16px;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  z-index: 25;
+}
+#explain-card[hidden] { display: none; }
+#explain-card h2 { margin: 0 28px 4px 0; font-size: 0.95rem; }
+#explain-card .verdict { margin: 0 0 8px; color: var(--text-dim); }
+#explain-card .verdict.granted { color: #3fb983; }
+#explain-card h3 {
+  margin: 10px 0 4px;
+  color: var(--text-dim);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+#explain-card ol, #explain-card ul { margin: 0; padding-left: 18px; }
+#explain-card li + li { margin-top: 4px; }
+#explain-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 1.3rem;
+  cursor: pointer;
+  line-height: 1;
+}
+#explain-close:hover { color: var(--text); }
 
 #legend {
   position: absolute;
