@@ -2,7 +2,7 @@ import './styles.css';
 import { App } from '@modelcontextprotocol/ext-apps';
 import * as bridge from './bridge.js';
 import * as store from './store/store.js';
-import { initCanvas, render, centerOn, fitToView, redistribute, getExportFrame } from './viz/canvas.js';
+import { initCanvas, render, centerOn, fitToView, frameWhenSettled, redistribute, getExportFrame } from './viz/canvas.js';
 import { buildExportJson, exportBaseName, exportPng } from './export.js';
 import { attributeNode, attrValue, edge, groupNode, hasAttrValue } from './store/model.js';
 import { renderLegend } from './viz/legend.js';
@@ -215,7 +215,10 @@ function applyExplain(r) {
       : `${r.message ?? 'No access found'} · Esc to clear`
   );
   renderExplainCard(r);
-  setTimeout(() => fitToView(), 600); // once the new nodes have found their places
+  // a first framing once the new nodes are roughly placed, and a final one when
+  // the layout settles (an app opened by the explanation is still resizing at first)
+  setTimeout(() => fitToView(), 600);
+  frameWhenSettled();
   tellModel();
 }
 
@@ -541,7 +544,8 @@ function displayModeSettled(mode) {
   // the iframe reshapes only after the host applies the flip — reuse the
   // open-glide delay so centerOn measures post-resize geometry (it no-ops
   // safely when nothing is focused yet)
-  setTimeout(() => centerOn(store.getFocusId(), store.snapshot()), 400);
+  // explained paths are framed whole; otherwise the focus is centred
+  setTimeout(() => (store.getHighlight() ? fitToView() : centerOn(store.getFocusId(), store.snapshot())), 400);
 }
 
 // The fullscreen claim above is one-shot, so once the user minimises there'd be

@@ -159,6 +159,20 @@ export function outsideView(b, { k, x, y }, width, height) {
  * A graph too big for the default zoom floor lowers the floor to the scale it
  * needs, so Fit (and Redistribute's framing) never leaves nodes clipped.
  */
+/**
+ * Frame the whole graph once the layout has settled, even if it already fits;
+ * at once when it has settled already. For results that should be seen whole,
+ * like explained paths, whose nodes are still moving when they arrive.
+ */
+export function frameWhenSettled() {
+  if (simulation.alpha() < simulation.alphaMin()) {
+    fitToView();
+    return;
+  }
+  fitPending = true;
+  fitAlways = true;
+}
+
 export function fitToView() {
   const b = graphBounds();
   if (!b) return;
