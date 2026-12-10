@@ -450,6 +450,8 @@ button.ghost:disabled { opacity: 0.35; cursor: default; }
 #explain-card h2 { margin: 0 28px 4px 0; font-size: 0.95rem; }
 #explain-card .verdict { margin: 0 0 8px; color: var(--text-dim); }
 #explain-card .verdict.granted { color: #3fb983; }
+/* the dark theme's green is 2.3:1 on the light card; this one is 5.4:1 or better (WCAG AA) */
+:root[data-theme='light'] #explain-card .verdict.granted { color: #17744a; }
 #explain-card h3 {
   margin: 10px 0 4px;
   color: var(--text-dim);
