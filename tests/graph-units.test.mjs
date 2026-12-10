@@ -582,6 +582,8 @@ test('getAccessTargetById uses the typed endpoints, never /directoryObjects', as
   });
   const byTemplate = await client.getAccessTargetById('tpl1');
   assert.deepEqual([byTemplate.id, byTemplate.type, byTemplate.label], ['role1', 'role', 'Helpdesk Administrator']);
+  assert.equal((await client.getAccessTargetById('TPL1')).id, 'role1', 'template id matched in any case');
+  assert.equal((await client.getAccessTargetById('Role1', 'role')).id, 'role1', 'object id matched in any case');
   assert.ok(paths.every((p) => !p.startsWith('/directoryObjects')));
   paths.length = 0;
   assert.equal(await client.getAccessTargetById('nothing', 'app'), null);

@@ -629,11 +629,12 @@ export class GraphClient {
    */
   async getAccessTargetById(id: string, type?: AccessTargetType): Promise<AccessTarget | null> {
     const want = (t: AccessTargetType) => !type || type === t;
+    const lower = id.toLowerCase(); // GUIDs are accepted in any case; Graph returns them lower-case
     const lookups = await Promise.allSettled([
       want('group') ? this.gfetch(`/groups/${id}?$select=${GROUP_FIELDS}`, { tolerate404: true }) : null,
       want('role')
         ? this.getAll('/directoryRoles?$select=id,displayName,description,roleTemplateId').then(
-            (roles) => roles.find((r) => r.id === id || r.roleTemplateId === id) ?? null
+            (roles) => roles.find((r) => r.id?.toLowerCase() === lower || r.roleTemplateId?.toLowerCase() === lower) ?? null
           )
         : null,
       want('app') ? this.gfetch(`/servicePrincipals/${id}?$select=${SP_TARGET_FIELDS}`, { tolerate404: true }) : null
