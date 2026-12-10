@@ -67,6 +67,9 @@ function mergeDelta(delta) {
 let lastExplain = null;
 // the full result behind it, for Export
 let lastExplainResult = null;
+// bumped by every new explanation, Reset and clear: a panel request still in
+// flight when it changes is stale and its answer is dropped
+let explainGeneration = 0;
 
 function tellModel() {
   try {
@@ -251,10 +254,14 @@ function renderExplainCard(r) {
 async function explainNode(node) {
   const focus = store.getNode(store.getFocusId());
   if (focus?.type !== 'user') return;
+  const generation = ++explainGeneration;
   setStatus(`Finding how ${focus.label} reaches ${node.label}…`);
   try {
-    applyExplain(await bridge.explainAccess(focus.id, node.id));
+    const r = await bridge.explainAccess(focus.id, node.id);
+    if (generation !== explainGeneration) return; // Reset, Esc or a newer explanation came first
+    applyExplain(r);
   } catch (err) {
+    if (generation !== explainGeneration) return;
     console.error(err);
     setStatus(err.message, true);
   }
@@ -269,6 +276,7 @@ function panelOptions(node) {
 }
 
 function clearExplain() {
+  explainGeneration++;
   lastExplain = null;
   lastExplainResult = null;
   $('explain-card').hidden = true;
@@ -339,6 +347,7 @@ async function loadGroupAndFocus(g) {
 }
 
 function resetCanvas() {
+  explainGeneration++;
   lastExplain = null;
   lastExplainResult = null;
   $('explain-card').hidden = true;
@@ -592,6 +601,7 @@ app.ontoolresult = (params) => {
   const sc = params?.structuredContent;
   if (!sc) return;
   if (sc.explain) {
+    explainGeneration++; // supersedes any panel request still in flight
     applyExplain(sc); // explain-access opened the app, or ran while it was open
   } else if (sc.polyarchy === 'opened' && sc.focusId) {
     $('welcome').hidden = true;
