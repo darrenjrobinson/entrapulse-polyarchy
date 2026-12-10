@@ -120,18 +120,29 @@ shortest first, and the notes an admin needs to act on it:
 
 - **Groups:** every chain of nested memberships that leads to the group, not just
   the fact that the person is in it.
-- **Roles:** a role held directly, or through a role-assignable group. Only active
-  assignments are shown; PIM-eligible ones aren't until they're activated.
+- **Roles:** a role held directly, or through a role-assignable group, with its scope
+  when it's limited to an administrative unit. Only active assignments are shown;
+  PIM-eligible ones aren't until they're activated.
 - **Apps:** the assignment made to the person or to one of their groups, with the
   app role's name. Entra passes an app assignment on to a group's **direct members
   only**, so when the person reaches an assigned group only through nesting, the
-  notes say so, the case behind many "but they're in the group!" tickets.
+  notes say so, the case behind many "but they're in the group!" tickets. An app
+  that doesn't require assignment gets its own verdict: no assignment isn't the same
+  as no access when anyone in the tenant can sign in.
 - **Dynamic groups:** when a rule-based group on a path uses the `memberOf` operator,
-  the notes name the source group that put the person there, remind you that such
-  rules update about twice a day, and flag a rule that's been paused.
+  the notes name the source group the person currently matches it through, remind you
+  that such rules update about twice a day (so the membership Entra holds may date from
+  an earlier evaluation), and flag a rule that's been paused.
+- **Limits:** the search follows up to 8 levels of nesting and reports up to 10
+  paths. When it stops early, the notes say so, since every route grants access and
+  all of them matter when removing it.
 
 The assistant gets the paths as text (each step with its object id) and as
-structured data; the app opens on the person with the paths lit up. Ambiguous names
+structured data. The app focuses on the person, lights up the paths and shows the
+same explanation and notes in a card beside them (× or Esc clears it).
+Everything runs within the scopes listed below: targets are looked up through the
+group, directory role and service principal endpoints, and app assignments come from
+the app's own assignment list (`Application.Read.All`). Ambiguous names
 return the candidates instead of guessing, the same as `visualize-identity`.
 
 ## Install (Claude Desktop example)
