@@ -88,6 +88,28 @@ whether membership is assigned or dynamic, and the membership rule. Zoomed out, 
 give way to the shapes, except for the focus, the selected node and any explained path. Light and dark
 theme follow your MCP client.
 
+### Batched photos and logos
+
+Every node image used to be its own tool call, one full round trip through your MCP
+client per person, group or app, so expanding someone with hundreds of groups or
+apps queued hundreds of calls and the canvas stalled while they drained. Images are
+now **batched**: the app collects the photos and logos a fan-out needs and asks for
+up to 100 in a single call, and the server fetches them in bulk:
+
+- **People and Microsoft 365 group photos** go through Graph JSON batching, 20
+  photos per Graph request with a few requests in flight, retrying only the
+  throttled ones after Graph's `Retry-After`.
+- **Application logos** (the app's own branding, else its gallery logo, inlined
+  from Microsoft's CDN) are fetched a few at a time, each app once.
+
+A 200-node expansion now needs about **2 image calls instead of 200**. The more
+groups and apps an account has, the bigger the saving. Measured on a live tenant,
+33 photos arrived in one call in about a second, where fetching just 12 one by one
+took three. Images land in a few bursts, so the canvas redraws a few times instead
+of hundreds. Anything without an image (security groups, roles, a failed fetch) still
+falls back to initials or the type icon, and every image is remembered for the
+session, so Reset and re-exploring cost nothing.
+
 ## Explain access
 
 `polyarchy-explain-access` takes a person and a target (a group, directory role or
@@ -140,7 +162,7 @@ Sign-in happens on the first tool call — and then never again:
   so **freshly spawned server processes sign in silently** — MCP clients respawn stdio
   servers freely, and none of those spawns re-prompt.
 - Token acquisition is **single-flighted and cached in-process**: a focus flip fires a
-  dozen-plus concurrent Graph calls (expansion + photos), and they all share one token
+  dozen-plus concurrent Graph calls (expansion + batched photos and logos), and they all share one token
   request instead of racing the MSAL cache.
 - Every auth event is mirrored to `~/.entrapulse-polyarchy/auth.log` with timings
   (silent acquisitions are milliseconds; anything interactive is obvious) — the first
@@ -240,7 +262,7 @@ filter.
 | `polyarchy-explain-access` | Why a person has access to a group, role or app: `{target}` by name or object id (`targetType` narrows the search), with the person from `search` / `userId`, or you. Returns the verdict, every path shortest first, and notes on nesting, rule-based groups and PIM; opens the canvas with the paths lit up |
 | `set-access-token` / `get-auth-status` | Token passthrough + auth diagnostics |
 
-(`get-photo`, `get-app-logo` and `get-manager` also exist but are visible only to the app UI, not the model. They give user and Microsoft 365 group nodes their photos and application nodes their logos.)
+(`get-photos`, `get-app-logos`, `get-photo`, `get-app-logo` and `get-manager` also exist but are visible only to the app UI, not the model. They give user and Microsoft 365 group nodes their photos and application nodes their logos. The app uses the batched `get-photos` / `get-app-logos`, up to 100 images per call; the single-image tools remain for compatibility.)
 
 ## Development
 
