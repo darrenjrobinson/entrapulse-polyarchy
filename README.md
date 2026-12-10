@@ -50,8 +50,10 @@ roles, app assignments — for the assistant to reason over, no UI required.
   is the way back to full canvas after minimising in the host. Hidden on hosts
   without fullscreen support.
 - **Hover** a node to highlight its neighbourhood: its direct relationships stay lit
-  and everything else fades back. Hover an edge for a tooltip naming both ends and
-  the relationship.
+  and everything else fades back. Hover an edge (anywhere near it: the target is
+  wider than the line, at any zoom) and a tooltip appears at once naming both ends
+  and the relationship, such as *Ada · Member of (dynamic) · All Staff*, while the
+  line itself brightens.
 - **Fit** (toolbar button only, no shortcut) frames the whole graph. The canvas also
   refits by itself when an expansion leaves any node outside the window.
 - **Redistribute** (toolbar, or **R** while the graph has focus) re-lays out a
