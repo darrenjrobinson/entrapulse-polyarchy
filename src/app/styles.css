@@ -269,6 +269,24 @@ button.ghost:disabled { opacity: 0.35; cursor: default; }
 .zoomed-out .node:not(.focus):not(.selected):not(.on-path) .node-label { display: none; }
 
 .edge { stroke-opacity: 0.55; }
+/* the hover target: 12 screen pixels wide at any zoom, never drawn */
+.edge-hit { stroke: transparent; stroke-width: 12px; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: help; }
+.edge.hovered { stroke-opacity: 1; stroke-width: 3px; }
+.edge-tip {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  max-width: 360px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-overlay);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.edge-tip[hidden] { display: none; }
 .edge.dim, .edge.dim-hover { stroke-opacity: 0.08; }
 .node.dim, .node.dim-hover { opacity: 0.15; }
 .node.hover text { fill: var(--text); }

@@ -16,7 +16,8 @@ const LINK_DISTANCE = {
 const RING_BASE = 120; // ring spacing — ring 1 matches the reportsTo link distance
 const RING_GAP = 10; // breathing room between neighbours sharing a ring
 
-let svg, viewport, edgeLayer, nodeLayer, simulation, zoomBehavior;
+let svg, viewport, edgeLayer, edgeHitLayer, nodeLayer, simulation, zoomBehavior;
+let edgeTip; // the edge hover tooltip, a div over the svg
 let handlers = {};
 let lastNodeCount = 0;
 let lastEdgeCount = 0;
@@ -55,12 +56,17 @@ export function initCanvas(container, callbacks = {}) {
 
   viewport = svg.append('g').attr('class', 'viewport');
   edgeLayer = viewport.append('g').attr('class', 'edges');
+  // a wide transparent twin of every edge, between the edges and the nodes: a
+  // 1.5px line is too thin to hover, more so zoomed out
+  edgeHitLayer = viewport.append('g').attr('class', 'edge-hits');
+  edgeTip = d3.select(container).append('div').attr('class', 'edge-tip').attr('role', 'tooltip').property('hidden', true);
   nodeLayer = viewport.append('g').attr('class', 'nodes');
 
   zoomBehavior = d3
     .zoom()
     .scaleExtent([0.15, 4])
     .on('zoom', (event) => {
+      hideEdgeTip();
       viewport.attr('transform', event.transform);
       viewport.classed('zoomed-out', event.transform.k < LABEL_MIN_SCALE);
     });
@@ -273,6 +279,12 @@ function tick() {
     .attr('y1', (d) => d.source.y)
     .attr('x2', (d) => d.target.x)
     .attr('y2', (d) => d.target.y);
+  edgeHitLayer
+    .selectAll('line')
+    .attr('x1', (d) => d.source.x)
+    .attr('y1', (d) => d.source.y)
+    .attr('x2', (d) => d.target.x)
+    .attr('y2', (d) => d.target.y);
   nodeLayer.selectAll('g.node').attr('transform', (d) => `translate(${d.x},${d.y})`);
 }
 
@@ -374,13 +386,40 @@ function styleEdges() {
     .attr('stroke-dasharray', (d) =>
       d.kind === 'memberOf' && isDynamicGroup(d.target.data) ? '5 4' : null
     )
-    .each(function (d) {
-      d3.select(this)
-        .selectAll('title')
-        .data([d])
-        .join('title')
-        .text(`${d.source.label} · ${EDGE_LABELS[d.kind] ?? d.kind} · ${d.target.label}`);
-    });
+;
+}
+
+/** "Ada · Member of · Engineers", plus "(dynamic)" for a rule-based membership. */
+function edgeText(d) {
+  const label = (end) => (typeof end === 'object' ? end.label : end);
+  const dynamic = d.kind === 'memberOf' && typeof d.target === 'object' && isDynamicGroup(d.target.data);
+  return `${label(d.source)} · ${EDGE_LABELS[d.kind] ?? d.kind}${dynamic ? ' (dynamic)' : ''} · ${label(d.target)}`;
+}
+
+function showEdgeTip(event, d) {
+  if (dragging) return;
+  const line = edgeLayer.selectAll('line').filter((l) => l.id === d.id);
+  if (line.classed('dim')) return; // filtered out by the legend
+  line.classed('hovered', true);
+  edgeTip.text(edgeText(d)).property('hidden', false);
+  moveEdgeTip(event);
+}
+
+function moveEdgeTip(event) {
+  const box = edgeTip.node().parentNode.getBoundingClientRect();
+  const tip = edgeTip.node().getBoundingClientRect();
+  // beside the pointer, flipped to stay inside the canvas
+  let x = event.clientX - box.left + 14;
+  let y = event.clientY - box.top + 14;
+  if (x + tip.width > box.width - 4) x = event.clientX - box.left - tip.width - 10;
+  if (y + tip.height > box.height - 4) y = event.clientY - box.top - tip.height - 10;
+  edgeTip.style('left', `${Math.max(4, x)}px`).style('top', `${Math.max(4, y)}px`);
+}
+
+function hideEdgeTip() {
+  if (!edgeTip || edgeTip.property('hidden')) return;
+  edgeTip.property('hidden', true);
+  edgeLayer.selectAll('line.hovered').classed('hovered', false);
 }
 
 function applyFilters() {
@@ -420,6 +459,19 @@ function draw(snapshot) {
     .attr('class', 'edge')
     .attr('stroke', (d) => edgeColor(d.kind))
     .attr('stroke-width', 1.5);
+
+  edgeHitLayer
+    .selectAll('line')
+    .data(edges, (d) => d.id)
+    .join((enter) =>
+      enter
+        .append('line')
+        .attr('class', 'edge-hit')
+        .on('mouseenter', showEdgeTip)
+        .on('mousemove', moveEdgeTip)
+        .on('mouseleave', hideEdgeTip)
+    );
+  if (!edges.length) hideEdgeTip();
 
   nodeLayer
     .selectAll('g.node')
