@@ -1004,9 +1004,13 @@ function graphErrorMessage(status: number, path: string, body: string): string {
       `in token mode call set-access-token with a fresh token. Detail: ${detail}`;
   }
   if (status === 403) {
+    // a person's app assignments are the one read Application.Read.All doesn't cover
+    const scope = /^\/users\/[^/?]+\/appRoleAssignments/.test(path)
+      ? 'Directory.Read.All (a person\'s app assignments need it; Application.Read.All is not enough)'
+      : 'likely User.Read.All, Group.Read.All, RoleManagement.Read.Directory, Application.Read.All ' +
+        'or Directory.Read.All depending on the view';
     return `Graph returned 403 (missing permission) on ${path}. ` +
-      `The signed-in identity lacks a required scope — likely User.Read.All, Group.Read.All, ` +
-      `RoleManagement.Read.Directory or Application.Read.All depending on the view. ` +
+      `The signed-in identity lacks a required scope — ${scope}. ` +
       `Explain which consent is missing. Detail: ${detail}`;
   }
   return `Graph ${status} on ${path}: ${detail}`;

@@ -589,3 +589,11 @@ test('getAccessTargetById uses the typed endpoints, never /directoryObjects', as
   assert.equal(await client.getAccessTargetById('nothing', 'app'), null);
   assert.deepEqual(paths.map((p) => p.split('?')[0]), ['/servicePrincipals/nothing'], 'targetType narrows the lookup');
 });
+
+test('a 403 on a person\'s app assignments names Directory.Read.All', async () => {
+  const forbidden = () => new Response('{"error":{"code":"Authorization_RequestDenied"}}', { status: 403 });
+  await withFetch(forbidden, async () => {
+    await assert.rejects(stubClient().getAppRoleAssignments('u1'), /Directory\.Read\.All \(a person's app assignments need it/);
+    await assert.rejects(stubClient().gfetch('/groups/g1/members'), /likely User\.Read\.All.*or Directory\.Read\.All/);
+  });
+});
